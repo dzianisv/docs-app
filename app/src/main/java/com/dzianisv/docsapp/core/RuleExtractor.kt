@@ -65,7 +65,7 @@ object RuleExtractor {
                     if (change >= cash) continue
                     val total = cash - change
                     val match = values.firstOrNull { kotlin.math.abs(it - total) < 0.011 }
-                    if (match != null && match != change) {
+                    if (match != null && match != change && match > change) {
                         return if (match % 1.0 == 0.0) match.toInt().toString() + ".00"
                                else "%.2f".format(java.util.Locale.US, match)
                     }

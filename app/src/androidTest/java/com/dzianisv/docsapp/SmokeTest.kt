@@ -138,6 +138,30 @@ class SmokeTest {
                 FileOutputStream(file).use { out -> bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out) }
                 bitmap.recycle()
                 android.util.Log.i("SMOKESHOT", "wrote ${file.absolutePath} len=${file.length()}")
+                // Also export to MediaStore Pictures/DocsAppSmoke: shell
+                // cannot read app-private or Android/data dirs on API 35,
+                // but public Pictures is adb-pullable for CI evidence.
+                try {
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "$name.png")
+                        put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                        put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/DocsAppSmoke")
+                        put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                    val uri = context.contentResolver.insert(
+                        android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
+                    )
+                    if (uri != null) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            java.io.FileInputStream(file).use { it.copyTo(out) }
+                        }
+                        values.clear()
+                        values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+                        context.contentResolver.update(uri, values, null, null)
+                    }
+                } catch (t: Throwable) {
+                    System.err.println("mediastore export $name failed: $t")
+                }
             } else {
                 android.util.Log.e("SMOKESHOT", "no bitmap for $name")
             }
