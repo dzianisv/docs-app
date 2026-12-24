@@ -100,6 +100,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 processLocalFile(local, "png")
             } catch (e: Exception) {
+                android.util.Log.e("DocsAppPipeline", "sample failed", e)
                 _message.value = "Sample failed: ${e.message}"
             } finally {
                 _busy.value = false
@@ -130,6 +131,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) {
             ""
         }
+        android.util.Log.i("DocsAppPipeline", "OCR ext=$ext len=${ocrText.length} text=${ocrText.take(200).replace("\n", " | ")}")
         var extracted = RuleExtractor.extract(ocrText)
         val key = settings.geminiApiKey.first()
         if (key.isNotBlank() && ocrText.isNotBlank()) {
@@ -145,6 +147,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ext = ext,
             seed = sha
         )
+        android.util.Log.i("DocsAppPipeline", "proposed=$proposed category=${extracted.category} issuer=${extracted.issuer} amount=${extracted.amount} date=${extracted.isoDate}")
         dao.insert(
             DocEntity(
                 filename = proposed,

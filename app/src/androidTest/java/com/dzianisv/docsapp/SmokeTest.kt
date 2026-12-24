@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToLog
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -47,9 +48,14 @@ class SmokeTest {
         composeRule.onNodeWithText("Try sample receipt").performScrollTo().performClick()
 
         // The proposed inbox name must start with Receipt_ (OCR of COSTCO receipt).
-        composeRule.waitUntil(timeoutMillis = 60_000) {
-            composeRule.onAllNodesWithText("Receipt_", substring = true)
-                .fetchSemanticsNodes().isNotEmpty()
+        try {
+            composeRule.waitUntil(timeoutMillis = 60_000) {
+                composeRule.onAllNodesWithText("Receipt_", substring = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: Throwable) {
+            composeRule.onRoot().printToLog("SMOKETEST")
+            throw e
         }
         screenshot(context, "02-inbox-proposal")
         composeRule.onAllNodesWithText("Receipt_", substring = true)[0].assertIsDisplayed()
