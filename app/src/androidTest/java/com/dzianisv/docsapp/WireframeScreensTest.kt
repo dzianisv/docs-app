@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.printToLog
@@ -163,12 +164,19 @@ class WireframeScreensTest {
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 composeRule.onAllNodesWithTag("edit_about").fetchSemanticsNodes().isNotEmpty()
             }
+            composeRule.onNodeWithTag("edit_about").performScrollTo().performClick()
             composeRule.onNodeWithTag("edit_about").performTextClearance()
             composeRule.onNodeWithTag("edit_about").performTextInput("Weekly-shop")
             // The filename rebuilds live from the fields.
-            composeRule.waitUntil(timeoutMillis = 15_000) {
-                val node = composeRule.onNodeWithTag("edit_filename").fetchSemanticsNode()
-                node.config[SemanticsProperties.EditableText].text.contains("Weekly-shop")
+            try {
+                composeRule.waitUntil(timeoutMillis = 15_000) {
+                    val node = composeRule.onNodeWithTag("edit_filename").fetchSemanticsNode()
+                    node.config[SemanticsProperties.EditableText].text.contains("Weekly-shop")
+                }
+            } catch (e: Throwable) {
+                screenshot(context, "13-edit-name-debug")
+                composeRule.onRoot().printToLog("WIREFRAME2")
+                throw e
             }
             composeRule.waitUntil(timeoutMillis = 15_000) {
                 composeRule.onAllNodesWithText("valid name", substring = true)
