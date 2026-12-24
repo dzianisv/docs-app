@@ -1613,6 +1613,7 @@ fun EditNameScreen(vm: AppViewModel, doc: DocEntity, onBack: () -> Unit) {
             OutlinedTextField(
                 value = name,
                 onValueChange = { manualName = it },
+                textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace),
                 modifier = Modifier.fillMaxWidth().testTag("edit_filename"),
                 singleLine = false
             )
