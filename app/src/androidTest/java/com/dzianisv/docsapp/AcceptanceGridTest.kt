@@ -125,6 +125,25 @@ class AcceptanceGridTest {
                 device.pressBack()
                 Thread.sleep(1_200)
             }
+            // The Back stack does not always land back on the app: in
+            // run 51536923435 it exited to the launcher and DocsApp was
+            // never resumed, so onboarding_finish never appeared. Bring
+            // the app forward deterministically instead of hoping.
+            if (device.findObject(By.pkg("com.dzianisv.docsapp")) == null) {
+                val launchIntent = context.packageManager
+                    .getLaunchIntentForPackage("com.dzianisv.docsapp")
+                if (launchIntent != null) {
+                    launchIntent.addFlags(
+                        android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                            android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    )
+                    context.startActivity(launchIntent)
+                }
+                device.wait(
+                    androidx.test.uiautomator.Until.hasObject(By.pkg("com.dzianisv.docsapp")),
+                    15_000
+                )
+            }
         }
         composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("onboarding_finish") }
         screenshot(context, "00c-onboarding-ready")
