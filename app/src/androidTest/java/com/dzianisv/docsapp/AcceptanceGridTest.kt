@@ -39,10 +39,13 @@ import java.io.OutputStream
  * home grid. Zero import taps. An empty grid here fails the build.
  *
  * v0.1.7 (Den, 2026-12-23): the grid shows DOCUMENTS ONLY — the same
- * rule as the Files app's Documents category. The test seeds a PDF and
- * a text file (documents: must appear) plus a camera photo in
- * DCIM/Camera and a screenshot in Pictures/Screenshots (not documents:
- * must NOT appear, whatever their content).
+ * rule as the Files app's Documents category. The test seeds a PDF
+ * (a document: must appear) plus a camera photo in DCIM/Camera and a
+ * screenshot in Pictures/Screenshots (not documents: must NOT appear,
+ * whatever their content).
+ *
+ * v0.1.10 (Den, 2026-12-24): a plain .txt file is NOT a document
+ * either — the seeded SeedNotes.txt must NOT appear in the grid.
  *
  * The seeded files are inserted into MediaStore by the test process
  * BEFORE any permission is granted (the app is already launched, sitting
@@ -66,7 +69,7 @@ class AcceptanceGridTest {
         composeRule.onNodeWithTag("onboarding_screen").assertIsDisplayed()
         screenshot(context, "00-onboarding")
 
-        // Seed two documents (a PDF, a text file) and two non-documents
+        // Seed one document (a PDF) and three non-documents (a text file,
         // (a camera photo, a screenshot) on the device storage.
         seedPdf(context)
         seedTxt(context)
@@ -152,14 +155,15 @@ class AcceptanceGridTest {
         // The grid must now list the seeded documents — no import tap.
         try {
             composeRule.waitUntil(timeoutMillis = 60_000) {
-                textExists("SeedContract.pdf") && textExists("SeedNotes.txt")
+                textExists("SeedContract.pdf")
             }
         } catch (e: Throwable) {
             composeRule.onRoot().printToLog("ACCEPTANCE")
             throw AssertionError("home grid did not show the seeded documents", e)
         }
-        // Documents only: the camera photo and the screenshot must NOT be
-        // in the grid. Give the scan a moment to settle, then check.
+        // Documents only: the camera photo, the screenshot and the plain
+        // text file must NOT be in the grid. Give the scan a moment to
+        // settle, then check.
         Thread.sleep(3_000)
         assertTrue(
             "camera photos are not documents and must not appear in the grid",
@@ -171,9 +175,13 @@ class AcceptanceGridTest {
             composeRule.onAllNodesWithText("Screenshot_test.png", substring = true)
                 .fetchSemanticsNodes().isEmpty()
         )
+        assertTrue(
+            "plain text files are not documents and must not appear in the grid",
+            composeRule.onAllNodesWithText("SeedNotes.txt", substring = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
         screenshot(context, "00d-home-grid-seeded")
         composeRule.onNodeWithTag("grid_SeedContract.pdf").assertIsDisplayed()
-        composeRule.onNodeWithTag("grid_SeedNotes.txt").assertIsDisplayed()
         assertTrue(
             "seeded docs must be badged as New",
             composeRule.onAllNodesWithText("New").fetchSemanticsNodes().isNotEmpty()
@@ -272,7 +280,7 @@ class AcceptanceGridTest {
         pdf.close()
     }
 
-    /** A text-bearing document file in Documents/ — a document, must appear. */
+    /** A plain text file in Documents/ — NOT a document since v0.1.10, must NOT appear. */
     private fun seedTxt(context: Context) {
         val text = "SEED NOTES\nQuarterly planning notes.\nBudget approved for 2027.\n"
         insertMedia(

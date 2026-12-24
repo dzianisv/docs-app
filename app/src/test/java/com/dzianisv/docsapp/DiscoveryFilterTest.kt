@@ -47,7 +47,7 @@ class DiscoveryDocumentsTest {
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/vnd.ms-powerpoint",
             "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            "text/plain", "application/rtf", "text/csv",
+            "application/rtf", "text/rtf",
             "application/vnd.oasis.opendocument.text",
             "application/vnd.oasis.opendocument.spreadsheet",
             "application/vnd.oasis.opendocument.presentation",
@@ -55,6 +55,66 @@ class DiscoveryDocumentsTest {
         )) {
             assertTrue("$mime must be a document", Discovery.isDocumentMime(mime))
         }
+    }
+
+    @Test
+    fun plainTextIsNotADocument() {
+        // Den (2026-12-24): "For some reason it shows txt. Not reason."
+        assertFalse(Discovery.isDocumentMime("text/plain"))
+        assertFalse(Discovery.isDocumentMime("text/csv"))
+        assertTrue(Discovery.isPlainTextFile("notes.txt", null))
+        assertTrue(Discovery.isPlainTextFile("data.csv", "text/csv"))
+        assertTrue(Discovery.isPlainTextFile("export", "text/plain"))
+        assertFalse(Discovery.isPlainTextFile("contract.pdf", "application/pdf"))
+    }
+
+    @Test
+    fun purgeRemovesDiscoveredTextFiles() {
+        assertTrue(
+            Discovery.isPurgeableTextFile(
+                source = "discovered", status = "PENDING",
+                filename = "Other_Undated_notes.txt",
+                localPath = "/data/files/pending/3f2a1c.txt"
+            )
+        )
+        assertTrue(
+            Discovery.isPurgeableTextFile(
+                source = "legacy", status = "PENDING",
+                filename = "Other_Undated_data.csv",
+                localPath = "/data/files/pending/3f2a1c.csv"
+            )
+        )
+    }
+
+    @Test
+    fun purgeKeepsAcceptedImportedAndRealDocuments() {
+        // Accepted = the user's library; stays.
+        assertFalse(
+            Discovery.isPurgeableTextFile(
+                "legacy", "ACCEPTED", "Other_Undated_notes.txt", null
+            )
+        )
+        // Explicit import stays.
+        assertFalse(
+            Discovery.isPurgeableTextFile(
+                "import", "PENDING", "Other_Undated_notes.txt",
+                "/data/files/pending/3f2a1c.txt"
+            )
+        )
+        // SAF library folder item stays.
+        assertFalse(
+            Discovery.isPurgeableTextFile(
+                "saf", "PENDING", "Other_Undated_notes.txt",
+                "/data/files/pending/3f2a1c.txt"
+            )
+        )
+        // A real document is never purgeable as text.
+        assertFalse(
+            Discovery.isPurgeableTextFile(
+                "discovered", "PENDING", "Contract_2026-01-01_Agreement.pdf",
+                "/data/files/pending/3f2a1c.pdf"
+            )
+        )
     }
 
     @Test

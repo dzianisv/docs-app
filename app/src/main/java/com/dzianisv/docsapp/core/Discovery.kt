@@ -33,7 +33,13 @@ object Discovery {
             get() = isImageFile(name, mime)
     }
 
-    /** The document MIME set the Files app's Documents category shows. */
+    /**
+     * The document MIME set for auto-discovery. Plain text is NOT a
+     * document (Den, 2026-12-24): text/plain (.txt) and text/csv (.csv)
+     * were in the v0.1.7 set and Den's grid filled with .txt files —
+     * removed in v0.1.10. A .txt becomes a document only when the user
+     * imports or shares it in explicitly.
+     */
     val DOCUMENT_MIMES = setOf(
         "application/pdf",
         "application/msword",
@@ -42,10 +48,8 @@ object Discovery {
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "application/vnd.ms-powerpoint",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        "text/plain",
         "application/rtf",
         "text/rtf",
-        "text/csv",
         "application/vnd.oasis.opendocument.text",
         "application/vnd.oasis.opendocument.spreadsheet",
         "application/vnd.oasis.opendocument.presentation",
@@ -78,6 +82,32 @@ object Discovery {
      */
     fun isPurgeableImage(source: String, status: String, filename: String, localPath: String?): Boolean {
         if (!isImageFile(filename, null)) return false
+        if (source == "discovered") return true
+        if (source != "legacy") return false
+        if (status != "PENDING") return false
+        val base = localPath?.substringAfterLast('/') ?: return true
+        return !base.startsWith("scan-") && !base.startsWith("sample-")
+    }
+
+    private val TEXT_EXTS = setOf("txt", "csv")
+    private val TEXT_MIMES = setOf("text/plain", "text/csv")
+
+    /** True when the file is a plain text file (.txt/.csv), by name or MIME. */
+    fun isPlainTextFile(name: String, mime: String?): Boolean {
+        if (mime != null && mime.lowercase() in TEXT_MIMES) return true
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return ext in TEXT_EXTS
+    }
+
+    /**
+     * v0.1.10 upgrade purge (pure, unit-tested): the same rule as
+     * [isPurgeableImage], for plain text files. .txt/.csv rows that
+     * arrived through auto-discovery are removed — Den: "For some
+     * reason it shows txt. Not reason." Accepted rows, explicit
+     * imports, scans and SAF-folder items always stay.
+     */
+    fun isPurgeableTextFile(source: String, status: String, filename: String, localPath: String?): Boolean {
+        if (!isPlainTextFile(filename, null)) return false
         if (source == "discovered") return true
         if (source != "legacy") return false
         if (status != "PENDING") return false
