@@ -79,7 +79,7 @@ class SmokeTest {
         }
         screenshot(context, "05-signature-pad")
         composeRule.onNodeWithTag("signature_pad").performTouchInput {
-            swipe(androidx.compose.ui.geometry.Offset(80f, 140f), androidx.compose.ui.geometry.Offset(520f, 140f), 400)
+            swipe(androidx.compose.ui.geometry.Offset(80f, 140f), androidx.compose.ui.geometry.Offset(520f, 140f), 400L)
         }
         composeRule.onNodeWithTag("signature_save").performClick()
 
