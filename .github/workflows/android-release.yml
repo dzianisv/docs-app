@@ -65,7 +65,9 @@ jobs:
           files: app/build/outputs/apk/release/app-release.apk
           generate_release_notes: true
           body: |
-            DocsApp ${{ github.ref_name }} — scan paper documents on your phone, get a readable filename (Category_Date_Issuer_Amount_Description), and search your whole library by the text inside the documents. On-device OCR (ML Kit), optional Gemini Flash-Lite refinement with your own free AI Studio key.
+            DocsApp ${{ github.ref_name }} — the home screen is a grid of the documents already on your phone. First launch asks for the permissions it needs, then lists your existing PDFs and scans (Documents, Downloads, Pictures, scanner folders) automatically — no import step. Scan new paper documents, get a readable filename (Category_Date_Issuer_Amount_Description), sign documents, and search your whole library by the text inside them. On-device OCR (ML Kit), optional Gemini Flash-Lite refinement with your own free AI Studio key.
+
+            **Permissions note:** listing PDFs owned by other apps uses All files access (MANAGE_EXTERNAL_STORAGE), requested from the onboarding screen. That is acceptable for this sideloaded test build; a Google Play build would need a different approach.
 
             **Signing note:** this APK is signed with a CI-generated debug keystore. Sideload it to test; a future properly-signed build will need a reinstall, not an update.
       - name: Post failure log to issue 1

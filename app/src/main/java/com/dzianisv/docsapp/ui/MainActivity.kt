@@ -27,17 +27,22 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -56,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -125,6 +131,11 @@ fun DocsAppApp(vm: AppViewModel) {
                 vm.clearMessage()
             }
         }
+        val onboardingDone by vm.onboardingDone.collectAsState()
+        if (!onboardingDone) {
+            OnboardingScreen(vm)
+            return@MaterialTheme
+        }
         var signTarget by remember { mutableStateOf<DocEntity?>(null) }
         var showPad by remember { mutableStateOf(false) }
         var signatureVersion by remember { mutableStateOf(0) }
@@ -147,23 +158,28 @@ fun DocsAppApp(vm: AppViewModel) {
         }
         Scaffold(
             topBar = {
-                TopAppBar(title = { Text(listOf("Inbox", "Explorer", "Settings")[tab]) })
+                TopAppBar(title = { Text(listOf("Home", "Inbox", "Explorer", "Settings")[tab]) })
             },
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
                 NavigationBar {
                     NavigationBarItem(
                         selected = tab == 0, onClick = { tab = 0 },
+                        icon = { Icon(Icons.Filled.Home, contentDescription = "Home") },
+                        label = { Text("Home") }
+                    )
+                    NavigationBarItem(
+                        selected = tab == 1, onClick = { tab = 1 },
                         icon = { Icon(Icons.Filled.ReceiptLong, contentDescription = "Inbox") },
                         label = { Text("Inbox") }
                     )
                     NavigationBarItem(
-                        selected = tab == 1, onClick = { tab = 1 },
+                        selected = tab == 2, onClick = { tab = 2 },
                         icon = { Icon(Icons.Filled.Search, contentDescription = "Explorer") },
                         label = { Text("Explorer") }
                     )
                     NavigationBarItem(
-                        selected = tab == 2, onClick = { tab = 2 },
+                        selected = tab == 3, onClick = { tab = 3 },
                         icon = { Icon(Icons.Filled.Settings, contentDescription = "Settings") },
                         label = { Text("Settings") }
                     )
@@ -173,8 +189,9 @@ fun DocsAppApp(vm: AppViewModel) {
             Column(Modifier.fillMaxSize().padding(padding)) {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 when (tab) {
-                    0 -> InboxScreen(vm, onSign = { signTarget = it })
-                    1 -> ExplorerScreen(vm, onSign = { signTarget = it })
+                    0 -> HomeScreen(vm, goInbox = { tab = 1 })
+                    1 -> InboxScreen(vm, onSign = { signTarget = it })
+                    2 -> ExplorerScreen(vm, onSign = { signTarget = it })
                     else -> SettingsScreen(vm, onDrawSignature = { showPad = true }, signatureVersion = signatureVersion)
                 }
             }
@@ -205,34 +222,11 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit) {
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris -> vm.ingestUris(uris) }
 
-    val discoveryDone by vm.discoveryDone.collectAsState()
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { vm.discoverNew() }
     fun requestDiscovery() {
-        val permission = if (android.os.Build.VERSION.SDK_INT >= 33) {
-            android.Manifest.permission.READ_MEDIA_IMAGES
-        } else {
-            android.Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-        val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, permission) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (granted) vm.discoverNew() else permissionLauncher.launch(permission)
-    }
-    LaunchedEffect(discoveryDone) {
-        // First run: discover silently ONLY if the permission is already
-        // granted — never pop a permission dialog at launch. The Rescan
-        // button is the explicit place that asks.
-        if (!discoveryDone) {
-            val permission = if (android.os.Build.VERSION.SDK_INT >= 33) {
-                android.Manifest.permission.READ_MEDIA_IMAGES
-            } else {
-                android.Manifest.permission.READ_EXTERNAL_STORAGE
-            }
-            val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, permission) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (granted) vm.discoverNew()
-        }
+        // Listing-only refresh of the Home grid (the v0.1.4 behaviour of
+        // silently doing nothing without a pre-granted permission is gone:
+        // permissions are handled by the first-launch onboarding).
+        vm.rescan(manual = true)
     }
 
     LazyColumn(Modifier.fillMaxSize()) {
@@ -531,6 +525,328 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
             if (folder != null) {
                 TextButton(onClick = { vm.saveFolder(null) }) { Text("Use app library") }
             }
+        }
+    }
+}
+
+// ---------------- Permission helpers ----------------
+
+private fun imagesPermission(): String =
+    if (android.os.Build.VERSION.SDK_INT >= 33) {
+        android.Manifest.permission.READ_MEDIA_IMAGES
+    } else {
+        android.Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+
+private fun hasImagesPermission(context: android.content.Context): Boolean =
+    androidx.core.content.ContextCompat.checkSelfPermission(context, imagesPermission()) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+
+private fun hasAllFilesAccess(): Boolean =
+    android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()
+
+private fun openAllFilesSettings(context: android.content.Context) {
+    try {
+        val intent = Intent(
+            android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        )
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        try {
+            context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        } catch (e2: Exception) { /* no settings screen — the step can be skipped */ }
+    }
+}
+
+private fun hasAnyAccess(context: android.content.Context, folder: String?): Boolean =
+    hasImagesPermission(context) || hasAllFilesAccess() || folder != null
+
+// ---------------- First-launch onboarding ----------------
+
+/**
+ * One screen, stock components. Step 1: images permission (the runtime
+ * dialog). Step 2: All files access for PDFs/other-app files (a Settings
+ * trip, skippable). A SAF folder pick is offered at every step as the
+ * no-permission fallback. Finishing — by grant, folder, or the explicit
+ * continue button — lands on the Home grid, which rescans immediately.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OnboardingScreen(vm: AppViewModel) {
+    val context = LocalContext.current
+    val folder by vm.folderUri.collectAsState()
+    var imagesGranted by remember { mutableStateOf(hasImagesPermission(context)) }
+    var allFiles by remember { mutableStateOf(hasAllFilesAccess()) }
+    var skipAllFiles by remember { mutableStateOf(false) }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                imagesGranted = hasImagesPermission(context)
+                allFiles = hasAllFilesAccess()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        imagesGranted = granted || hasImagesPermission(context)
+    }
+    val folderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (e: Exception) { /* folder still usable this session */ }
+            vm.saveFolder(uri.toString())
+        }
+    }
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("DocsApp") }) }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).padding(16.dp)
+                .verticalScroll(rememberScrollState())
+                .testTag("onboarding_screen")
+        ) {
+            ListItem(
+                headlineContent = { Text("Your documents, already on this phone") },
+                supportingContent = {
+                    Text("DocsApp lists the PDFs and scans already in Documents, Downloads, Pictures and scanner folders — automatically, in a grid. It needs permission to see them.")
+                }
+            )
+            when {
+                !imagesGranted -> {
+                    Text("Step 1 of 2: allow access to photos and scanned images.")
+                    Button(
+                        onClick = { permissionLauncher.launch(imagesPermission()) },
+                        modifier = Modifier.fillMaxWidth().testTag("onboarding_allow")
+                    ) { Text("Allow access to documents") }
+                }
+                !allFiles && !skipAllFiles -> {
+                    Text("Step 2 of 2: PDFs and files from other apps need All files access. This opens Settings — switch on \"Allow access to manage all files\", then come back.")
+                    Button(
+                        onClick = { openAllFilesSettings(context) },
+                        modifier = Modifier.fillMaxWidth().testTag("onboarding_all_files")
+                    ) { Text("Allow access to PDFs and other files") }
+                    TextButton(onClick = { skipAllFiles = true }) { Text("Skip this step") }
+                }
+                else -> {
+                    Text("You are ready. Your documents will appear in the grid.")
+                    Button(
+                        onClick = { vm.setOnboardingDone(true) },
+                        modifier = Modifier.fillMaxWidth().testTag("onboarding_finish")
+                    ) { Text("See my documents") }
+                }
+            }
+            OutlinedButton(
+                onClick = { folderLauncher.launch(null) },
+                modifier = Modifier.fillMaxWidth().testTag("onboarding_pick_folder")
+            ) { Text("Choose a folder instead") }
+            if (folder != null) {
+                Text("Folder chosen — its documents will be listed in the grid too.")
+            }
+            TextButton(
+                onClick = { vm.setOnboardingDone(true) },
+                modifier = Modifier.testTag("onboarding_skip")
+            ) { Text("Continue without full access") }
+        }
+    }
+}
+
+// ---------------- Home grid ----------------
+
+/**
+ * THE home screen: a grid of the documents already on the phone
+ * (MediaStore + picked folder), merged with the inbox and the library.
+ * Rescans on entry and on every resume — new files appear with no
+ * import step. Tapping a "New" card sends it to the rename flow.
+ */
+@Composable
+fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit) {
+    val gridItemsList by vm.gridItems.collectAsState()
+    val folder by vm.folderUri.collectAsState()
+    val context = LocalContext.current
+    var resumeTick by remember { mutableStateOf(0) }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+                vm.rescan()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(Unit) { vm.rescan() }
+
+    val scanLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
+            val uris = mutableListOf<Uri>()
+            scanResult?.pdf?.uri?.let { uris += it }
+            if (uris.isEmpty()) {
+                scanResult?.pages?.forEach { page -> uris += page.imageUri }
+            }
+            if (uris.isNotEmpty()) {
+                vm.ingestUris(uris)
+                goInbox()
+            }
+        }
+    }
+    val pickLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            vm.ingestUris(uris)
+            goInbox()
+        }
+    }
+    val folderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (e: Exception) { /* folder still usable this session */ }
+            vm.saveFolder(uri.toString())
+            vm.rescan()
+        }
+    }
+
+    val access = remember(resumeTick, folder) { hasAnyAccess(context, folder) }
+
+    Column(Modifier.fillMaxSize()) {
+        androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Button(
+                onClick = {
+                    val options = GmsDocumentScannerOptions.Builder()
+                        .setGalleryImportAllowed(true)
+                        .setPageLimit(20)
+                        .setResultFormats(
+                            GmsDocumentScannerOptions.RESULT_FORMAT_PDF,
+                            GmsDocumentScannerOptions.RESULT_FORMAT_JPEG
+                        )
+                        .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+                        .build()
+                    val activity = context as Activity
+                    GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
+                        .addOnSuccessListener { intentSender ->
+                            scanLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                        }
+                },
+                modifier = Modifier.testTag("home_scan_button")
+            ) {
+                Icon(Icons.Filled.PhotoCamera, contentDescription = null)
+                Text("Scan")
+            }
+            OutlinedButton(
+                onClick = { pickLauncher.launch(arrayOf("image/*", "application/pdf")) },
+                modifier = Modifier.padding(start = 8.dp).testTag("home_import_button")
+            ) { Text("Import") }
+            OutlinedButton(
+                onClick = { vm.rescan(manual = true) },
+                modifier = Modifier.padding(start = 8.dp).testTag("home_rescan_button")
+            ) { Text("Rescan") }
+        }
+        if (gridItemsList.isEmpty()) {
+            ListItem(
+                headlineContent = { Text("No documents found yet") },
+                supportingContent = {
+                    Text(
+                        if (access) {
+                            "Documents in Documents, Downloads, Pictures and scanner folders will appear here automatically."
+                        } else {
+                            "DocsApp has no access to your files yet, so the grid is empty. Grant access or choose a folder to list the documents already on this phone."
+                        }
+                    )
+                }
+            )
+            if (!access) {
+                androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 16.dp)) {
+                    Button(
+                        onClick = { vm.setOnboardingDone(false) },
+                        modifier = Modifier.testTag("home_grant_button")
+                    ) { Text("Grant access") }
+                    OutlinedButton(
+                        onClick = { folderLauncher.launch(null) },
+                        modifier = Modifier.padding(start = 8.dp).testTag("home_pick_folder_button")
+                    ) { Text("Choose folder") }
+                }
+            }
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.fillMaxSize().testTag("home_grid")
+        ) {
+            gridItems(gridItemsList, key = { it.key }) { item ->
+                GridCard(item, vm) {
+                    val doc = item.doc
+                    when {
+                        doc != null && doc.status == DocEntity.STATUS_ACCEPTED -> openDoc(context, doc)
+                        doc != null -> goInbox()
+                        item.found != null -> {
+                            vm.ingestFound(item.found)
+                            goInbox()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GridCard(item: GridItem, vm: AppViewModel, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val thumbnail by produceState<Bitmap?>(initialValue = null, item.key) {
+        value = withContext(Dispatchers.IO) {
+            AppViewModel.loadAnyThumbnail(context, item.uriString, item.isPdf)
+        }
+    }
+    Card(
+        onClick = onClick,
+        modifier = Modifier.padding(6.dp).testTag("grid_" + item.name)
+    ) {
+        Column(Modifier.padding(8.dp)) {
+            val thumb = thumbnail
+            if (thumb != null) {
+                Image(
+                    thumb.asImageBitmap(), contentDescription = "Document preview",
+                    modifier = Modifier.fillMaxWidth().height(110.dp),
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                Icon(
+                    Icons.Filled.ReceiptLong, contentDescription = null,
+                    modifier = Modifier.height(48.dp)
+                )
+            }
+            Text(
+                item.name,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            Text(item.label, style = MaterialTheme.typography.labelMedium)
         }
     }
 }

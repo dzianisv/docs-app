@@ -41,6 +41,17 @@ class SmokeTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         screenshot(context, "01-launch")
 
+        // v0.1.5: a fresh install lands on the permission onboarding.
+        // This flow is about the pipeline, not permissions (that is
+        // AcceptanceGridTest's job) — continue without full access.
+        dismissOnboardingIfShown()
+
+        // Home is the default tab now; the sample flow lives in the Inbox.
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithText("Inbox").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Inbox").performClick()
+
         // Generate the sample receipt through the real pipeline.
         composeRule.waitUntil(timeoutMillis = 30_000) {
             composeRule.onAllNodesWithText("Try sample receipt").fetchSemanticsNodes().isNotEmpty()
@@ -118,6 +129,25 @@ class SmokeTest {
         assertTrue("expected a _Signed file in library, got $after", after.any { it.contains("_Signed") })
         // Original untouched: the unsigned Receipt_ file is still there too.
         assertTrue("original must remain, got $after", after.any { it.startsWith("Receipt_") && !it.contains("_Signed") })
+    }
+
+    /** If the first-launch onboarding is showing, leave it via its explicit continue button. */
+    private fun dismissOnboardingIfShown() {
+        try {
+            composeRule.waitUntil(timeoutMillis = 8_000) {
+                composeRule.onAllNodesWithTag("onboarding_skip").fetchSemanticsNodes().isNotEmpty() ||
+                    composeRule.onAllNodesWithText("Try sample receipt").fetchSemanticsNodes().isNotEmpty() ||
+                    composeRule.onAllNodesWithText("Inbox").fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: Throwable) {
+            return
+        }
+        if (composeRule.onAllNodesWithTag("onboarding_skip").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithTag("onboarding_skip").performClick()
+            composeRule.waitUntil(timeoutMillis = 15_000) {
+                composeRule.onAllNodesWithText("Inbox").fetchSemanticsNodes().isNotEmpty()
+            }
+        }
     }
 
     private fun screenshot(context: Context, name: String) {

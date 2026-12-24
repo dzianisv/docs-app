@@ -12,7 +12,9 @@ for i in $(seq 1 60); do
 done
 echo "emulator sdk=$SDK"
 gradle installDebug --no-daemon
-adb shell pm grant com.dzianisv.docsapp android.permission.READ_MEDIA_IMAGES || true
+# NOTE: no pm grant here on purpose. The v0.1.5 acceptance test grants
+# permissions through the app's own first-launch onboarding flow;
+# pre-granting would bypass the very screen under test.
 gradle connectedDebugAndroidTest --no-daemon
 STATUS=$?
 # Screenshots: the test exports them to Pictures/DocsAppSmoke via

@@ -55,6 +55,9 @@ interface DocDao {
     @Query("SELECT * FROM docs WHERE status = 'ACCEPTED' AND category = :category ORDER BY createdAt DESC")
     fun byCategory(category: String): Flow<List<DocEntity>>
 
+    @Query("SELECT filename FROM docs WHERE status = 'ACCEPTED'")
+    suspend fun acceptedFilenames(): List<String>
+
     @Insert
     suspend fun insert(doc: DocEntity): Long
 

@@ -9,6 +9,7 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
+import com.dzianisv.docsapp.core.Discovery
 import com.dzianisv.docsapp.core.FilenameBuilder
 import com.dzianisv.docsapp.core.GeminiClient
 import com.dzianisv.docsapp.core.Ocr
@@ -21,6 +22,7 @@ import com.dzianisv.docsapp.data.SettingsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -30,6 +32,17 @@ import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.UUID
+
+/** One card in the home grid: a device document, or an indexed doc. */
+data class GridItem(
+    val key: String,
+    val name: String,
+    val uriString: String,
+    val isPdf: Boolean,
+    val label: String,
+    val doc: DocEntity?,
+    val found: Discovery.Found?
+)
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val db = Room.databaseBuilder(app, DocDatabase::class.java, "docs.db").fallbackToDestructiveMigration(true).build()
@@ -44,6 +57,104 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         settings.geminiApiKey.stateIn(viewModelScope, SharingStarted.Eagerly, "")
     val folderUri: StateFlow<String?> =
         settings.libraryFolderUri.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    // ---------------- Home grid: documents already on the phone ----------------
+
+    val onboardingDone: StateFlow<Boolean> =
+        settings.onboardingDone.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setOnboardingDone(value: Boolean) {
+        viewModelScope.launch { settings.setOnboardingDone(value) }
+    }
+
+    private val _deviceDocs = MutableStateFlow<List<Discovery.Found>>(emptyList())
+    val deviceDocs: StateFlow<List<Discovery.Found>> = _deviceDocs
+
+    /**
+     * The home grid: documents found on the device that were never
+     * processed ("New"), then inbox docs awaiting triage, then the
+     * accepted library. One merged list so the phone's documents are
+     * visible with zero import steps.
+     */
+    val gridItems: StateFlow<List<GridItem>> =
+        combine(pending, accepted, _deviceDocs) { pendingDocs, acceptedDocs, found ->
+            val items = mutableListOf<GridItem>()
+            for (f in found) {
+                items += GridItem(
+                    key = "dev_${f.uri}",
+                    name = f.name,
+                    uriString = f.uri.toString(),
+                    isPdf = f.isPdf,
+                    label = "New",
+                    doc = null,
+                    found = f
+                )
+            }
+            for (d in pendingDocs) {
+                items += GridItem(
+                    key = "doc_${d.id}",
+                    name = d.filename,
+                    uriString = d.uriString,
+                    isPdf = d.filename.endsWith(".pdf", true),
+                    label = d.category,
+                    doc = d,
+                    found = null
+                )
+            }
+            for (d in acceptedDocs) {
+                items += GridItem(
+                    key = "doc_${d.id}",
+                    name = d.filename,
+                    uriString = d.uriString,
+                    isPdf = d.filename.endsWith(".pdf", true),
+                    label = if (d.signed) "Signed" else d.category,
+                    doc = d,
+                    found = null
+                )
+            }
+            items
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private var rescanning = false
+
+    /**
+     * Listing-only rescan: refreshes the device documents shown in the
+     * grid (MediaStore + picked SAF folder). Never ingests anything —
+     * processing starts when the user taps a grid item.
+     */
+    fun rescan(manual: Boolean = false) {
+        viewModelScope.launch {
+            if (rescanning) return@launch
+            rescanning = true
+            try {
+                val ctx = getApplication<Application>()
+                val media = withContext(Dispatchers.IO) { Discovery.findDocuments(ctx) }
+                val folder = settings.libraryFolderUri.first()
+                val saf = if (folder != null) {
+                    withContext(Dispatchers.IO) { Discovery.scanFolder(ctx, folder) }
+                } else {
+                    emptyList()
+                }
+                val seen = settings.discoverySeen.first()
+                val acceptedNames = withContext(Dispatchers.IO) { dao.acceptedFilenames().toSet() }
+                val merged = (media + saf).distinctBy { it.uri.toString() }
+                _deviceDocs.value = Discovery.listNew(merged, seen, acceptedNames)
+                if (manual) {
+                    _message.value = "${_deviceDocs.value.size} unprocessed document(s) on this phone — see the Home grid"
+                }
+            } catch (e: Exception) {
+                if (manual) _message.value = "Rescan failed: ${e.message}"
+            } finally {
+                rescanning = false
+            }
+        }
+    }
+
+    /** Tapping a "New" grid item: mark it seen and run the rename pipeline on it. */
+    fun ingestFound(found: Discovery.Found) {
+        viewModelScope.launch { settings.addDiscoverySeen(listOf(found.uri.toString())) }
+        ingestUris(listOf(found.uri))
+    }
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy
@@ -560,6 +671,62 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             intent.data?.let { uris += it }
             return uris.toList()
+        }
+
+        private val thumbCache = android.util.LruCache<String, Bitmap>(48)
+
+        /**
+         * Thumbnail for any grid item: content:// URIs (MediaStore / SAF)
+         * and local files, images and PDF first pages. Cached — the grid
+         * never re-renders a page while scrolling.
+         */
+        fun loadAnyThumbnail(context: android.content.Context, uriString: String, isPdf: Boolean): Bitmap? {
+            thumbCache.get(uriString)?.let { return it }
+            val bmp = try {
+                if (uriString.startsWith("content://")) {
+                    val uri = Uri.parse(uriString)
+                    if (isPdf) {
+                        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                            android.graphics.pdf.PdfRenderer(pfd).use { renderer ->
+                                if (renderer.pageCount == 0) {
+                                    null
+                                } else {
+                                    renderer.openPage(0).use { page ->
+                                        val scale = (360f / page.width).coerceAtMost(1f)
+                                        val w = (page.width * scale).toInt().coerceAtLeast(1)
+                                        val h = (page.height * scale).toInt().coerceAtLeast(1)
+                                        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                        bitmap.eraseColor(android.graphics.Color.WHITE)
+                                        page.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                        bitmap
+                                    }
+                                }
+                            }
+                        }
+                    } else if (android.os.Build.VERSION.SDK_INT >= 29) {
+                        context.contentResolver.loadThumbnail(uri, android.util.Size(360, 360), null)
+                    } else {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                            BitmapFactory.decodeStream(input, null, opts)
+                        }
+                    }
+                } else {
+                    val file = File(uriString)
+                    if (isPdf || uriString.endsWith(".pdf", true)) {
+                        Ocr.pdfFirstPage(file, 360)
+                    } else if (file.exists()) {
+                        val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                        BitmapFactory.decodeFile(uriString, opts)
+                    } else {
+                        null
+                    }
+                }
+            } catch (e: Exception) {
+                null
+            }
+            if (bmp != null) thumbCache.put(uriString, bmp)
+            return bmp
         }
 
         /** Decodes a downscaled thumbnail for an image file or a PDF first page. */

@@ -1,6 +1,7 @@
 package com.dzianisv.docsapp.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -35,6 +36,15 @@ class SettingsStore(private val context: Context) {
             prefs[seenKey] = current.joinToString("\n")
             prefs[discoveryDoneKey] = "1"
         }
+    }
+
+    private val onboardingDoneKey = booleanPreferencesKey("onboarding_done")
+
+    /** True once the first-launch permission onboarding has been completed (or skipped). */
+    val onboardingDone: Flow<Boolean> = context.dataStore.data.map { it[onboardingDoneKey] ?: false }
+
+    suspend fun setOnboardingDone(value: Boolean) {
+        context.dataStore.edit { it[onboardingDoneKey] = value }
     }
 
     suspend fun setLibraryFolderUri(value: String?) {
