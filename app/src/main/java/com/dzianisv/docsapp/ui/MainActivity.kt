@@ -261,28 +261,28 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit) {
                     modifier = Modifier.fillMaxWidth().testTag("scan_button")
                 ) {
                     Icon(Icons.Filled.PhotoCamera, contentDescription = null)
-                    Text("  Scan document")
+                    Text("Scan document")
                 }
                 OutlinedButton(
                     onClick = { pickLauncher.launch(arrayOf("image/*", "application/pdf")) },
                     modifier = Modifier.fillMaxWidth().testTag("import_button")
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
-                    Text("  Import file")
+                    Text("Import file")
                 }
                 OutlinedButton(
                     onClick = { requestDiscovery() },
                     modifier = Modifier.fillMaxWidth().testTag("rescan_button")
                 ) {
                     Icon(Icons.Filled.Search, contentDescription = null)
-                    Text("  Rescan phone for documents")
+                    Text("Rescan phone for documents")
                 }
                 OutlinedButton(
                     onClick = { vm.ingestSampleReceipt() },
                     modifier = Modifier.fillMaxWidth().testTag("sample_button")
                 ) {
                     Icon(Icons.Filled.ReceiptLong, contentDescription = null)
-                    Text("  Try sample receipt")
+                    Text("Try sample receipt")
                 }
             }
         }
@@ -524,7 +524,7 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(Icons.Filled.FolderOpen, contentDescription = null)
-                Text("  Choose folder")
+                Text("Choose folder")
             }
             if (folder != null) {
                 TextButton(onClick = { vm.saveFolder(null) }) { Text("Use app library") }
