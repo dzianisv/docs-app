@@ -2,6 +2,7 @@ package com.dzianisv.docsapp.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBarItemColors
@@ -125,6 +126,7 @@ fun DocsAppTheme(content: @Composable () -> Unit) {
 }
 
 /** White bar, black title — a strip of paper taped to the top. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun sketchTopAppBarColors(): TopAppBarColors = TopAppBarDefaults.topAppBarColors(
     containerColor = PaperWhite,
@@ -135,11 +137,12 @@ fun sketchTopAppBarColors(): TopAppBarColors = TopAppBarDefaults.topAppBarColors
 )
 
 /** Selected tab: black marker fill with a white icon; unselected: ink outline style. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun sketchNavItemColors(): NavigationBarItemColors = NavigationBarItemDefaults.colors(
     selectedIconColor = PaperWhite,
     selectedTextColor = Ink,
-    selectedIndicatorColor = Ink,
+    indicatorColor = Ink,
     unselectedIconColor = Ink,
     unselectedTextColor = Ink
 )
