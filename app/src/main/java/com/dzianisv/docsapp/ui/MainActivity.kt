@@ -265,7 +265,7 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntit
                 // Wireframe screen 8: pages go to the review screen first.
                 vm.beginScanReview(pageUris)
             } else {
-                scanResult?.pdf?.uri?.let { vm.ingestUris(listOf(it)) }
+                scanResult?.pdf?.uri?.let { vm.ingestUris(listOf(it), DocEntity.SOURCE_SCAN) }
             }
         }
     }
@@ -367,8 +367,18 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, o
             headlineContent = { Text(doc.filename, modifier = Modifier.testTag("pending_name_${doc.id}")) },
             supportingContent = {
                 if (unreadable) {
-                    // Could-not-read state (wireframe screen 11).
-                    Text("No text found — photo may be blurry.")
+                    // Could-not-read state (wireframe screen 11) for
+                    // images; Office/text files carry no OCR text by
+                    // design — they are named from the file name.
+                    val isImage = doc.filename.substringAfterLast('.', "").lowercase() in
+                        setOf("jpg", "jpeg", "png", "webp")
+                    Text(
+                        if (isImage) {
+                            "No text found — photo may be blurry."
+                        } else {
+                            "Named from the file name — tap Edit name to adjust."
+                        }
+                    )
                 } else {
                     Text("Confidence ${(doc.confidence * 100).toInt()}% · ${doc.category}")
                 }
@@ -616,6 +626,8 @@ private fun openDoc(context: android.content.Context, doc: DocEntity) {
 fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersion: Int) {
     val key by vm.geminiKey.collectAsState()
     val folder by vm.folderUri.collectAsState()
+    val lastScanCount by vm.lastScanCount.collectAsState()
+    val purgedPhotos by vm.purgedPhotosCount.collectAsState()
     val context = LocalContext.current
     var keyText by remember(key) { mutableStateOf(key) }
 
@@ -635,6 +647,38 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
 
     val signature = remember(signatureVersion) { vm.signatureBitmap() }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp)) {
+        item {
+            // Documents-only discovery (v0.1.7): the last scan result is
+            // stated here, never silent — documents counted, photos not.
+            ListItem(
+                headlineContent = { Text("Documents on this phone") },
+                supportingContent = {
+                    Text(
+                        if (lastScanCount >= 0) {
+                            "Last scan: $lastScanCount documents. Photos and screenshots are not documents and are never listed."
+                        } else {
+                            "Not scanned yet. Photos and screenshots are not documents and are never listed."
+                        },
+                        modifier = Modifier.testTag("settings_scan_result")
+                    )
+                }
+            )
+            OutlinedButton(
+                onClick = { vm.rescan(manual = true) },
+                modifier = Modifier.fillMaxWidth().testTag("settings_rescan_button")
+            ) { Text("Rescan phone for documents") }
+            if (purgedPhotos > 0) {
+                ListItem(
+                    headlineContent = { Text("Photos removed from the index") },
+                    supportingContent = {
+                        Text(
+                            "$purgedPhotos photo(s) that were indexed as documents were removed by the v0.1.7 update. The original files on your phone were not touched.",
+                            modifier = Modifier.testTag("settings_purge_note")
+                        )
+                    }
+                )
+            }
+        }
         item {
             ListItem(
                 headlineContent = { Text("Signature") },
@@ -791,12 +835,12 @@ fun OnboardingScreen(vm: AppViewModel) {
             ListItem(
                 headlineContent = { Text("Your documents, already on this phone") },
                 supportingContent = {
-                    Text("DocsApp lists the PDFs and scans already in Documents, Downloads, Pictures and scanner folders — automatically, in a grid. It needs permission to see them.")
+                    Text("DocsApp lists the document files already on this phone — PDFs, Office documents and text files, the same set the Files app shows under Documents — automatically, in a grid. Photos and screenshots are not documents and are never listed. It needs permission to see your files.")
                 }
             )
             when {
                 !imagesGranted -> {
-                    Text("Step 1 of 2: allow access to photos and scanned images.")
+                    Text("Step 1 of 2: allow access to your files.")
                     Button(
                         onClick = { permissionLauncher.launch(imagesPermission()) },
                         modifier = Modifier.fillMaxWidth().testTag("onboarding_allow")
@@ -872,7 +916,7 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
                 // Wireframe screen 8: pages go to the review screen first.
                 vm.beginScanReview(pageUris)
             } else if (pdfUri != null) {
-                vm.ingestUris(listOf(pdfUri))
+                vm.ingestUris(listOf(pdfUri), DocEntity.SOURCE_SCAN)
                 goInbox()
             }
         }
@@ -1017,7 +1061,7 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
                         if (access) {
                             "Scan a document to get started — it will be named and indexed automatically."
                         } else {
-                            "Your documents in Documents, Downloads, Pictures and scanner folders are hidden until you grant access or pick a folder. The grid is never silently empty."
+                            "The document files on this phone (PDFs, Office documents, text files) are hidden until you grant access or pick a folder. The grid is never silently empty."
                         }
                     )
                 }

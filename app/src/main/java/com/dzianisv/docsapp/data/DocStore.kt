@@ -8,6 +8,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "docs")
@@ -28,11 +30,26 @@ data class DocEntity(
     val sha256: String,
     val confidence: Double,
     val signed: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /** How this doc entered the app — drives the v0.1.7 documents-only purge. */
+    val source: String = SOURCE_LEGACY
 ) {
     companion object {
         const val STATUS_PENDING = "PENDING"
         const val STATUS_ACCEPTED = "ACCEPTED"
+
+        /** Auto-discovery (MediaStore documents) — grid tap or auto-ingest. */
+        const val SOURCE_DISCOVERED = "discovered"
+        /** Explicit user action: file picker or share-in. */
+        const val SOURCE_IMPORT = "import"
+        /** The app's own scanner / scan review. */
+        const val SOURCE_SCAN = "scan"
+        /** The built-in sample receipt. */
+        const val SOURCE_SAMPLE = "sample"
+        /** The user-picked SAF library folder. */
+        const val SOURCE_SAF = "saf"
+        /** Written before the source column existed (pre-v0.1.7). */
+        const val SOURCE_LEGACY = "legacy"
     }
 }
 
@@ -72,9 +89,21 @@ interface DocDao {
 
     @Query("SELECT * FROM docs WHERE id = :id")
     suspend fun get(id: Long): DocEntity?
+
+    @Query("SELECT * FROM docs")
+    suspend fun allDocs(): List<DocEntity>
 }
 
-@Database(entities = [DocEntity::class], version = 2, exportSchema = false)
+@Database(entities = [DocEntity::class], version = 3, exportSchema = false)
 abstract class DocDatabase : RoomDatabase() {
     abstract fun dao(): DocDao
+
+    companion object {
+        /** v2 -> v3: the source column; existing rows default to 'legacy'. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE docs ADD COLUMN source TEXT NOT NULL DEFAULT 'legacy'")
+            }
+        }
+    }
 }
