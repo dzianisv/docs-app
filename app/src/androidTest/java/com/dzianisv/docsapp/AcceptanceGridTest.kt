@@ -55,9 +55,7 @@ class AcceptanceGridTest {
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
 
         // The app must be sitting on its first-launch onboarding.
-        composeRule.waitUntil(timeoutMillis = 30_000) {
-            composeRule.onAllNodesWithTag("onboarding_screen").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("onboarding_screen") }
         composeRule.onNodeWithTag("onboarding_screen").assertIsDisplayed()
         screenshot(context, "00-onboarding")
 
@@ -86,35 +84,39 @@ class AcceptanceGridTest {
             device.pressBack()
         }
         composeRule.waitUntil(timeoutMillis = 30_000) {
-            composeRule.onAllNodesWithTag("onboarding_all_files").fetchSemanticsNodes().isNotEmpty() ||
-                composeRule.onAllNodesWithTag("onboarding_finish").fetchSemanticsNodes().isNotEmpty()
+            tagExists("onboarding_all_files") || tagExists("onboarding_finish")
         }
         screenshot(context, "00b-onboarding-step2")
 
         // Step 2: all-files access. If the step is shown, open Settings,
         // simulate the toggle result with appops, and come back.
-        if (composeRule.onAllNodesWithTag("onboarding_all_files").fetchSemanticsNodes().isNotEmpty()) {
+        if (tagExists("onboarding_all_files")) {
             composeRule.onNodeWithTag("onboarding_all_files").performClick()
-            Thread.sleep(3_000)
+            // Wait until Settings is actually in front before simulating
+            // the toggle and going back — a blind Back can finish the app.
+            device.wait(
+                androidx.test.uiautomator.Until.hasObject(By.pkg("com.android.settings")),
+                20_000
+            )
+            Thread.sleep(1_500)
             InstrumentationRegistry.getInstrumentation().uiAutomation
                 .executeShellCommand("cmd appops set --uid com.dzianisv.docsapp MANAGE_EXTERNAL_STORAGE allow")
                 ?.close()
             Thread.sleep(1_000)
             device.pressBack()
+            Thread.sleep(1_000)
+            if (device.findObject(By.pkg("com.android.settings")) != null) {
+                device.pressBack()
+            }
         }
-        composeRule.waitUntil(timeoutMillis = 30_000) {
-            composeRule.onAllNodesWithTag("onboarding_finish").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("onboarding_finish") }
         screenshot(context, "00c-onboarding-ready")
         composeRule.onNodeWithTag("onboarding_finish").performClick()
 
         // The grid must now list the seeded documents — no import tap.
         try {
             composeRule.waitUntil(timeoutMillis = 60_000) {
-                composeRule.onAllNodesWithText("SeedContract.pdf", substring = true)
-                    .fetchSemanticsNodes().isNotEmpty() &&
-                    composeRule.onAllNodesWithText("SeedReceipt.png", substring = true)
-                        .fetchSemanticsNodes().isNotEmpty()
+                textExists("SeedContract.pdf") && textExists("SeedReceipt.png")
             }
         } catch (e: Throwable) {
             composeRule.onRoot().printToLog("ACCEPTANCE")
@@ -138,12 +140,28 @@ class AcceptanceGridTest {
         )
         composeRule.onNodeWithTag("sort_name").assertIsDisplayed()
         composeRule.onNodeWithTag("home_view_list").performClick()
-        composeRule.waitUntil(timeoutMillis = 15_000) {
-            composeRule.onAllNodesWithTag("home_list").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitUntil(timeoutMillis = 15_000) { tagExists("home_list") }
         composeRule.onNodeWithTag("grid_SeedContract.pdf").assertIsDisplayed()
         screenshot(context, "00e-home-list-view")
         composeRule.onNodeWithTag("home_view_grid").performClick()
+    }
+
+    /**
+     * Semantics queries throw while a system activity (permission dialog,
+     * Settings) covers the app — during the onboarding flow that is a
+     * normal transient state, so treat it as "not there yet" instead of
+     * failing the wait (run 51510805187).
+     */
+    private fun tagExists(tag: String): Boolean = try {
+        composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+    } catch (e: Throwable) {
+        false
+    }
+
+    private fun textExists(text: String): Boolean = try {
+        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+    } catch (e: Throwable) {
+        false
     }
 
     private fun seedPdf(context: Context) {
