@@ -45,7 +45,6 @@ import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -56,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -125,7 +126,7 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DocsAppApp(vm: AppViewModel) {
-    MaterialTheme {
+    DocsAppTheme {
         var tab by remember { mutableStateOf(0) }
         val busy by vm.busy.collectAsState()
         val message by vm.message.collectAsState()
@@ -139,7 +140,7 @@ fun DocsAppApp(vm: AppViewModel) {
         val onboardingDone by vm.onboardingDone.collectAsState()
         if (!onboardingDone) {
             OnboardingScreen(vm)
-            return@MaterialTheme
+            return@DocsAppTheme
         }
         var signTarget by remember { mutableStateOf<DocEntity?>(null) }
         var showPad by remember { mutableStateOf(false) }
@@ -162,7 +163,7 @@ fun DocsAppApp(vm: AppViewModel) {
                 showPad = false
                 signatureVersion++
             }
-            return@MaterialTheme
+            return@DocsAppTheme
         }
         signTarget?.let { target ->
             val doc = live(target)
@@ -173,17 +174,17 @@ fun DocsAppApp(vm: AppViewModel) {
                 onNeedSignature = { showPad = true },
                 onBack = { signTarget = null }
             )
-            return@MaterialTheme
+            return@DocsAppTheme
         }
         editTarget?.let { target ->
             val doc = live(target)
             EditNameScreen(vm = vm, doc = doc, onBack = { editTarget = null })
-            return@MaterialTheme
+            return@DocsAppTheme
         }
         textDoc?.let { target ->
             val doc = live(target)
             DocTextScreen(doc = doc, onBack = { textDoc = null })
-            return@MaterialTheme
+            return@DocsAppTheme
         }
         viewDoc?.let { target ->
             val doc = live(target)
@@ -196,35 +197,36 @@ fun DocsAppApp(vm: AppViewModel) {
                 onShowText = { textDoc = doc },
                 onDeleted = { viewDoc = null }
             )
-            return@MaterialTheme
+            return@DocsAppTheme
         }
         if (reviewActive) {
             ScanReviewScreen(vm = vm, onDone = { tab = 1 })
-            return@MaterialTheme
+            return@DocsAppTheme
         }
+        val navColors = sketchNavItemColors()
         Scaffold(
             topBar = {
-                TopAppBar(title = { Text(listOf("Home", "Inbox", "Explorer", "Settings")[tab]) })
+                TopAppBar(colors = sketchTopAppBarColors(), title = { Text(listOf("Home", "Inbox", "Explorer", "Settings")[tab]) })
             },
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
-                NavigationBar {
-                    NavigationBarItem(
+                NavigationBar(containerColor = PaperWhite, tonalElevation = 0.dp) {
+                    NavigationBarItem(colors = navColors,
                         selected = tab == 0, onClick = { tab = 0 },
                         icon = { Icon(Icons.Filled.Home, contentDescription = "Home") },
                         label = { Text("Home") }
                     )
-                    NavigationBarItem(
+                    NavigationBarItem(colors = navColors,
                         selected = tab == 1, onClick = { tab = 1 },
                         icon = { Icon(Icons.Filled.ReceiptLong, contentDescription = "Inbox") },
                         label = { Text("Inbox") }
                     )
-                    NavigationBarItem(
+                    NavigationBarItem(colors = navColors,
                         selected = tab == 2, onClick = { tab = 2 },
                         icon = { Icon(Icons.Filled.Search, contentDescription = "Explorer") },
                         label = { Text("Explorer") }
                     )
-                    NavigationBarItem(
+                    NavigationBarItem(colors = navColors,
                         selected = tab == 3, onClick = { tab = 3 },
                         icon = { Icon(Icons.Filled.Settings, contentDescription = "Settings") },
                         label = { Text("Settings") }
@@ -312,6 +314,7 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntit
                     Text("Scan document")
                 }
                 OutlinedButton(
+                    border = SketchBorder,
                     onClick = { pickLauncher.launch(arrayOf("image/*", "application/pdf")) },
                     modifier = Modifier.fillMaxWidth().testTag("import_button")
                 ) {
@@ -319,6 +322,7 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntit
                     Text("Import file")
                 }
                 OutlinedButton(
+                    border = SketchBorder,
                     onClick = { requestDiscovery() },
                     modifier = Modifier.fillMaxWidth().testTag("rescan_button")
                 ) {
@@ -326,6 +330,7 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntit
                     Text("Rescan phone for documents")
                 }
                 OutlinedButton(
+                    border = SketchBorder,
                     onClick = { vm.ingestSampleReceipt() },
                     modifier = Modifier.fillMaxWidth().testTag("sample_button")
                 ) {
@@ -364,7 +369,7 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, o
     val unreadable = doc.ocrText.isBlank()
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         ListItem(
-            headlineContent = { Text(doc.filename, modifier = Modifier.testTag("pending_name_${doc.id}")) },
+            headlineContent = { Text(doc.filename, fontFamily = FontFamily.Monospace, modifier = Modifier.testTag("pending_name_${doc.id}")) },
             supportingContent = {
                 if (unreadable) {
                     // Could-not-read state (wireframe screen 11) for
@@ -430,6 +435,8 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, o
                     selected = doc.category == category,
                     onClick = { vm.setCategory(doc, category) },
                     label = { Text(category) },
+                    colors = sketchChipColors(),
+                    border = sketchChipBorder(),
                     modifier = Modifier.padding(end = 4.dp)
                 )
             }
@@ -484,6 +491,8 @@ fun ExplorerScreen(
                     selected = category == cat,
                     onClick = { category = if (category == cat) null else cat },
                     label = { Text(cat) },
+                    colors = sketchChipColors(),
+                    border = sketchChipBorder(),
                     modifier = Modifier.padding(end = 4.dp)
                 )
             }
@@ -494,6 +503,8 @@ fun ExplorerScreen(
                     selected = year == y,
                     onClick = { year = if (year == y) null else y },
                     label = { Text(y) },
+                    colors = sketchChipColors(),
+                    border = sketchChipBorder(),
                     modifier = Modifier.padding(end = 4.dp).testTag("year_$y")
                 )
             }
@@ -502,6 +513,8 @@ fun ExplorerScreen(
                     selected = amountSort,
                     onClick = { amountSort = !amountSort },
                     label = { Text("Amount") },
+                    colors = sketchChipColors(),
+                    border = sketchChipBorder(),
                     modifier = Modifier.padding(end = 4.dp).testTag("sort_amount")
                 )
             }
@@ -530,6 +543,7 @@ fun ExplorerScreen(
                             modifier = Modifier.testTag("search_empty")
                         )
                         OutlinedButton(
+                            border = SketchBorder,
                             onClick = { vm.discoverNew() },
                             modifier = Modifier.padding(horizontal = 16.dp).testTag("search_rescan")
                         ) { Text("Rescan") }
@@ -545,7 +559,7 @@ fun ExplorerScreen(
                     null
                 }
                 ListItem(
-                    headlineContent = { Text(doc.filename, modifier = Modifier.testTag("explorer_name_${doc.id}")) },
+                    headlineContent = { Text(doc.filename, fontFamily = FontFamily.Monospace, modifier = Modifier.testTag("explorer_name_${doc.id}")) },
                     supportingContent = {
                         Column {
                             Text(listOfNotNull(doc.isoDate, doc.issuer, doc.amount?.let { "$$it" }).joinToString(" · "))
@@ -628,6 +642,7 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
     val folder by vm.folderUri.collectAsState()
     val lastScanCount by vm.lastScanCount.collectAsState()
     val purgedPhotos by vm.purgedPhotosCount.collectAsState()
+    val purgedText by vm.purgedTextCount.collectAsState()
     val context = LocalContext.current
     var keyText by remember(key) { mutableStateOf(key) }
 
@@ -655,9 +670,9 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
                 supportingContent = {
                     Text(
                         if (lastScanCount >= 0) {
-                            "Last scan: $lastScanCount documents. Photos and screenshots are not documents and are never listed."
+                            "Last scan: $lastScanCount documents. Photos, screenshots and plain text files are not documents and are never listed."
                         } else {
-                            "Not scanned yet. Photos and screenshots are not documents and are never listed."
+                            "Not scanned yet. Photos, screenshots and plain text files are not documents and are never listed."
                         }
                     )
                 },
@@ -666,6 +681,7 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
                 modifier = Modifier.testTag("settings_scan_result")
             )
             OutlinedButton(
+                border = SketchBorder,
                 onClick = { vm.rescan(manual = true) },
                 modifier = Modifier.fillMaxWidth().testTag("settings_rescan_button")
             ) { Text("Rescan phone for documents") }
@@ -678,6 +694,17 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
                         )
                     },
                     modifier = Modifier.testTag("settings_purge_note")
+                )
+            }
+            if (purgedText > 0) {
+                ListItem(
+                    headlineContent = { Text("Text files removed from the index") },
+                    supportingContent = {
+                        Text(
+                            "$purgedText text file(s) (.txt/.csv) that were indexed as documents were removed — plain text files are not documents. The original files on your phone were not touched."
+                        )
+                    },
+                    modifier = Modifier.testTag("settings_text_purge_note")
                 )
             }
         }
@@ -693,6 +720,7 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
                 )
             }
             OutlinedButton(
+                border = SketchBorder,
                 onClick = onDrawSignature,
                 modifier = Modifier.fillMaxWidth().testTag("draw_signature_button")
             ) { Text(if (signature == null) "Draw signature" else "Replace signature") }
@@ -700,6 +728,7 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
                 ActivityResultContracts.OpenDocument()
             ) { uri -> if (uri != null) vm.saveSignatureFromGallery(uri) }
             OutlinedButton(
+                border = SketchBorder,
                 onClick = { sigGalleryLauncher.launch(arrayOf("image/*")) },
                 modifier = Modifier.fillMaxWidth().testTag("pick_signature_button")
             ) { Text("Pick signature image") }
@@ -731,6 +760,7 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
                 }
             )
             OutlinedButton(
+                border = SketchBorder,
                 onClick = { folderLauncher.launch(null) },
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -827,7 +857,7 @@ fun OnboardingScreen(vm: AppViewModel) {
     }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("DocsApp") }) }
+        topBar = { TopAppBar(colors = sketchTopAppBarColors(), title = { Text("DocsApp") }) }
     ) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).padding(16.dp)
@@ -837,7 +867,7 @@ fun OnboardingScreen(vm: AppViewModel) {
             ListItem(
                 headlineContent = { Text("Your documents, already on this phone") },
                 supportingContent = {
-                    Text("DocsApp lists the document files already on this phone — PDFs, Office documents and text files, the same set the Files app shows under Documents — automatically, in a grid. Photos and screenshots are not documents and are never listed. It needs permission to see your files.")
+                    Text("DocsApp lists the document files already on this phone — PDFs and Office documents — automatically, in a grid. Photos, screenshots and plain text files are not documents and are never listed. It needs permission to see your files.")
                 }
             )
             when {
@@ -865,6 +895,7 @@ fun OnboardingScreen(vm: AppViewModel) {
                 }
             }
             OutlinedButton(
+                border = SketchBorder,
                 onClick = { folderLauncher.launch(null) },
                 modifier = Modifier.fillMaxWidth().testTag("onboarding_pick_folder")
             ) { Text("Choose a folder instead") }
@@ -996,10 +1027,12 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
                 Text("Scan")
             }
             OutlinedButton(
+                border = SketchBorder,
                 onClick = { pickLauncher.launch(arrayOf("image/*", "application/pdf")) },
                 modifier = Modifier.padding(start = 8.dp).testTag("home_import_button")
             ) { Text("Import") }
             OutlinedButton(
+                border = SketchBorder,
                 onClick = { vm.rescan(manual = true) },
                 modifier = Modifier.padding(start = 8.dp).testTag("home_rescan_button")
             ) { Text("Rescan") }
@@ -1032,6 +1065,8 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
                     selected = sortMode == mode,
                     onClick = { sortMode = mode },
                     label = { Text(label) },
+                    colors = sketchChipColors(),
+                    border = sketchChipBorder(),
                     modifier = Modifier.padding(end = 4.dp).testTag("sort_" + label.lowercase())
                 )
             }
@@ -1063,7 +1098,7 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
                         if (access) {
                             "Scan a document to get started — it will be named and indexed automatically."
                         } else {
-                            "The document files on this phone (PDFs, Office documents, text files) are hidden until you grant access or pick a folder. The grid is never silently empty."
+                            "The document files on this phone (PDFs, Office documents) are hidden until you grant access or pick a folder. The grid is never silently empty."
                         }
                     )
                 }
@@ -1075,6 +1110,7 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
                         modifier = Modifier.testTag("home_grant_button")
                     ) { Text("Grant access") }
                     OutlinedButton(
+                        border = SketchBorder,
                         onClick = { folderLauncher.launch(null) },
                         modifier = Modifier.padding(start = 8.dp).testTag("home_pick_folder_button")
                     ) { Text("Choose folder") }
@@ -1090,7 +1126,7 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
                         }
                     }
                     ListItem(
-                        headlineContent = { Text(item.name, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                        headlineContent = { Text(item.name, fontFamily = FontFamily.Monospace, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                         supportingContent = { Text(item.label) },
                         leadingContent = {
                             thumbnail?.let {
@@ -1128,8 +1164,9 @@ private fun GridCard(item: GridItem, vm: AppViewModel, onClick: () -> Unit) {
             AppViewModel.loadAnyThumbnail(context, item.uriString, item.isPdf)
         }
     }
-    Card(
+    OutlinedCard(
         onClick = onClick,
+        border = SketchBorder,
         modifier = Modifier.padding(6.dp).testTag("grid_" + item.name)
     ) {
         Column(Modifier.padding(8.dp)) {
@@ -1148,6 +1185,7 @@ private fun GridCard(item: GridItem, vm: AppViewModel, onClick: () -> Unit) {
             }
             Text(
                 item.name,
+                fontFamily = FontFamily.Monospace,
                 maxLines = 2,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 8.dp)
@@ -1167,12 +1205,14 @@ fun SignaturePadScreen(vm: AppViewModel, onDone: () -> Unit) {
     var canvasSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     val ink = MaterialTheme.colorScheme.onSurface
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Draw signature") }) }
+        topBar = { TopAppBar(colors = sketchTopAppBarColors(), title = { Text("Draw signature") }) }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState())) {
             Text("Sign with your finger or stylus, then Save. The signature is stored on this device and reused for every document.")
             androidx.compose.material3.Surface(
-                tonalElevation = 2.dp,
+                color = PaperWhite,
+                border = SketchBorder,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
                 modifier = Modifier.fillMaxWidth().height(280.dp).padding(vertical = 16.dp)
             ) {
                 androidx.compose.foundation.Canvas(
@@ -1211,11 +1251,12 @@ fun SignaturePadScreen(vm: AppViewModel, onDone: () -> Unit) {
                 }
             }
             OutlinedButton(
+                border = SketchBorder,
                 onClick = { galleryLauncher.launch(arrayOf("image/*")) },
                 modifier = Modifier.fillMaxWidth().testTag("signature_gallery")
             ) { Text("Pick signature from gallery") }
             androidx.compose.foundation.layout.Row {
-                OutlinedButton(onClick = { strokes.clear(); current = emptyList() }, modifier = Modifier.testTag("signature_clear")) { Text("Clear") }
+                OutlinedButton(border = SketchBorder, onClick = { strokes.clear(); current = emptyList() }, modifier = Modifier.testTag("signature_clear")) { Text("Clear") }
                 TextButton(onClick = onDone) { Text("Cancel") }
             }
             Button(
@@ -1279,7 +1320,7 @@ fun SignScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            TopAppBar(colors = sketchTopAppBarColors(), 
                 title = { Text("Sign document") },
                 navigationIcon = {
                     TextButton(onClick = onBack) { Text("Back") }
@@ -1289,7 +1330,7 @@ fun SignScreen(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState())) {
             ListItem(
-                headlineContent = { Text(doc.filename) },
+                headlineContent = { Text(doc.filename, fontFamily = FontFamily.Monospace) },
                 supportingContent = { Text("The signed copy is saved next to the original; the original is not changed.") }
             )
             val pageBitmap = page
@@ -1403,7 +1444,7 @@ fun ScanReviewScreen(vm: AppViewModel, onDone: () -> Unit) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            TopAppBar(colors = sketchTopAppBarColors(), 
                 title = { Text("Review scan") },
                 navigationIcon = {
                     TextButton(onClick = { vm.cancelScanReview() }) { Text("Back") }
@@ -1443,8 +1484,9 @@ fun ScanReviewScreen(vm: AppViewModel, onDone: () -> Unit) {
                     val thumb by produceState<Bitmap?>(initialValue = null, page.id, page.filter, page.filePath) {
                         value = vm.scanPagePreview(page, maxDim = 300)
                     }
-                    Card(
+                    OutlinedCard(
                         onClick = { selectedId = page.id },
+                        border = SketchBorder,
                         modifier = Modifier.padding(end = 8.dp).testTag("review_thumb_${pages.indexOf(page)}")
                     ) {
                         Column(Modifier.padding(6.dp)) {
@@ -1464,7 +1506,7 @@ fun ScanReviewScreen(vm: AppViewModel, onDone: () -> Unit) {
                 }
             }
             Text(
-                "Filter (this page)",
+                "FILTER (THIS PAGE)",
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
             )
@@ -1473,6 +1515,8 @@ fun ScanReviewScreen(vm: AppViewModel, onDone: () -> Unit) {
                     FilterChip(
                         selected = selected.filter == filter,
                         onClick = { vm.setScanPageFilter(selected.id, filter) },
+                        colors = sketchChipColors(),
+                        border = sketchChipBorder(),
                         label = {
                             Text(
                                 when (filter) {
@@ -1489,14 +1533,17 @@ fun ScanReviewScreen(vm: AppViewModel, onDone: () -> Unit) {
             }
             androidx.compose.foundation.layout.Row(Modifier.padding(top = 8.dp)) {
                 OutlinedButton(
+                    border = SketchBorder,
                     onClick = { startScanner(context) { req -> retakeLauncher.launch(req) } },
                     modifier = Modifier.testTag("review_retake")
                 ) { Text("Retake") }
                 OutlinedButton(
+                    border = SketchBorder,
                     onClick = { startScanner(context) { req -> addLauncher.launch(req) } },
                     modifier = Modifier.padding(start = 8.dp).testTag("review_add")
                 ) { Text("Add page") }
                 OutlinedButton(
+                    border = SketchBorder,
                     onClick = { vm.deleteScanPage(selected.id) },
                     modifier = Modifier.padding(start = 8.dp).testTag("review_delete")
                 ) { Text("Delete page") }
@@ -1552,7 +1599,7 @@ fun EditNameScreen(vm: AppViewModel, doc: DocEntity, onBack: () -> Unit) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            TopAppBar(colors = sketchTopAppBarColors(), 
                 title = { Text("Edit name") },
                 navigationIcon = { TextButton(onClick = onBack) { Text("Back") } }
             )
@@ -1562,7 +1609,7 @@ fun EditNameScreen(vm: AppViewModel, doc: DocEntity, onBack: () -> Unit) {
             Modifier.fillMaxSize().padding(padding).padding(16.dp)
                 .verticalScroll(rememberScrollState())
         ) {
-            Text("File name", style = MaterialTheme.typography.labelLarge)
+            Text("FILE NAME", style = MaterialTheme.typography.labelLarge)
             OutlinedTextField(
                 value = name,
                 onValueChange = { manualName = it },
@@ -1578,18 +1625,20 @@ fun EditNameScreen(vm: AppViewModel, doc: DocEntity, onBack: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(vertical = 8.dp).testTag("edit_validity")
             )
-            Text("Category", style = MaterialTheme.typography.labelLarge)
+            Text("CATEGORY", style = MaterialTheme.typography.labelLarge)
             LazyRow(Modifier.padding(vertical = 4.dp)) {
                 items(Categories.ALL) { cat ->
                     FilterChip(
                         selected = category == cat,
                         onClick = { category = cat; manualName = null },
                         label = { Text(cat) },
+                        colors = sketchChipColors(),
+                        border = sketchChipBorder(),
                         modifier = Modifier.padding(end = 4.dp).testTag("edit_category_$cat")
                     )
                 }
             }
-            Text("Fields", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+            Text("FIELDS", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
             OutlinedTextField(
                 value = date,
                 onValueChange = { date = it; manualName = null },
@@ -1684,8 +1733,8 @@ fun DocViewScreen(
     }
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(doc.filename, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+            TopAppBar(colors = sketchTopAppBarColors(), 
+                title = { Text(doc.filename, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 navigationIcon = { TextButton(onClick = onBack) { Text("Back") } }
             )
         }
@@ -1715,8 +1764,9 @@ fun DocViewScreen(
                         val thumb by produceState<Bitmap?>(initialValue = null, doc.id, index) {
                             value = vm.loadPageAt(doc, index)
                         }
-                        Card(
+                        OutlinedCard(
                             onClick = { pageIndex = index },
+                            border = SketchBorder,
                             modifier = Modifier.padding(end = 8.dp).testTag("page_thumb_$index")
                         ) {
                             thumb?.let {
@@ -1743,17 +1793,20 @@ fun DocViewScreen(
             androidx.compose.foundation.layout.Row {
                 Button(onClick = onSign, modifier = Modifier.testTag("view_sign")) { Text("Sign") }
                 OutlinedButton(
+                    border = SketchBorder,
                     onClick = { shareDoc(context, doc) },
                     modifier = Modifier.padding(start = 8.dp).testTag("view_share")
                 ) { Text("Share") }
                 OutlinedButton(
+                    border = SketchBorder,
                     onClick = { openDoc(context, doc) },
                     modifier = Modifier.padding(start = 8.dp).testTag("view_open")
                 ) { Text("Open") }
             }
             androidx.compose.foundation.layout.Row(Modifier.padding(top = 8.dp)) {
-                OutlinedButton(onClick = onEdit, modifier = Modifier.testTag("view_rename")) { Text("Rename") }
+                OutlinedButton(border = SketchBorder, onClick = onEdit, modifier = Modifier.testTag("view_rename")) { Text("Rename") }
                 OutlinedButton(
+                    border = SketchBorder,
                     onClick = onShowText,
                     modifier = Modifier.padding(start = 8.dp).testTag("view_text")
                 ) { Text("View text") }
@@ -1790,7 +1843,7 @@ fun DocViewScreen(
 fun DocTextScreen(doc: DocEntity, onBack: () -> Unit) {
     Scaffold(
         topBar = {
-            TopAppBar(
+            TopAppBar(colors = sketchTopAppBarColors(), 
                 title = { Text("Document text") },
                 navigationIcon = { TextButton(onClick = onBack) { Text("Back") } }
             )

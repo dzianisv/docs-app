@@ -68,6 +68,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val purgedPhotosCount: StateFlow<Int> =
         settings.purgedPhotosCount.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
+    /** Plain text files the one-time v0.1.10 purge removed from the index (0 = none). */
+    val purgedTextCount: StateFlow<Int> =
+        settings.purgedTextCount.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
     // ---------------- Home grid: documents already on the phone ----------------
 
     val onboardingDone: StateFlow<Boolean> =
@@ -1171,6 +1175,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         runUpgradePurge()
+        runTextPurge()
+    }
+
+    /**
+     * One-time migration (v0.1.10): remove indexed .txt/.csv files that
+     * arrived through auto-discovery — a plain text file is not a
+     * document (Den, 2026-12-24). Index rows (and the app's own pending
+     * copies) only; original files are never touched. See
+     * Discovery.isPurgeableTextFile.
+     */
+    private fun runTextPurge() {
+        viewModelScope.launch {
+            try {
+                if (settings.purgeTextDone.first()) return@launch
+                val doomed = withContext(Dispatchers.IO) {
+                    dao.allDocs().filter {
+                        Discovery.isPurgeableTextFile(it.source, it.status, it.filename, it.localPath)
+                    }
+                }
+                for (doc in doomed) {
+                    withContext(Dispatchers.IO) {
+                        doc.localPath?.let { path ->
+                            val file = File(path)
+                            if (file.parentFile?.absolutePath == pendingDir().absolutePath) {
+                                file.delete()
+                            }
+                        }
+                    }
+                    dao.delete(doc.id)
+                }
+                settings.setTextPurgeResult(doomed.size)
+                if (doomed.isNotEmpty()) {
+                    _message.value =
+                        "Removed ${doomed.size} text file(s) that were indexed as documents — plain text files are not documents"
+                }
+            } catch (e: Exception) {
+                // A failed purge must never block the app; it retries next launch.
+            }
+        }
     }
 
     /**

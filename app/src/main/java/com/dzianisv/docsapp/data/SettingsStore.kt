@@ -79,4 +79,22 @@ class SettingsStore(private val context: Context) {
             prefs[purgeDoneKey] = true
         }
     }
+
+    // ---------------- v0.1.10: plain-text purge ----------------
+
+    private val purgedTextKey = intPreferencesKey("purged_text_count")
+    private val purgeTextDoneKey = booleanPreferencesKey("purge_v0110_done")
+
+    /** How many indexed .txt/.csv files the one-time v0.1.10 purge removed (0 = none). */
+    val purgedTextCount: Flow<Int> = context.dataStore.data.map { it[purgedTextKey] ?: 0 }
+
+    /** True once the v0.1.10 plain-text purge has run (even if it removed 0). */
+    val purgeTextDone: Flow<Boolean> = context.dataStore.data.map { it[purgeTextDoneKey] ?: false }
+
+    suspend fun setTextPurgeResult(removedCount: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[purgedTextKey] = removedCount
+            prefs[purgeTextDoneKey] = true
+        }
+    }
 }
