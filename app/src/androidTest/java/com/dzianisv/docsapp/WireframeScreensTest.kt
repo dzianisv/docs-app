@@ -72,7 +72,7 @@ class WireframeScreensTest {
         bmp.recycle()
 
         val builtName = "Receipt_2026-12-03_Costco-Wholesale_124-50_SeedTest.png"
-        val renamedName = "Receipt_2026-12-03_Costco-Wholesale_124-50_Weekly-shop.png"
+        val renamedName = "Receipt_2026-12-03_Costco-Wholesale_124-50_Weekly-Shop.png"
 
         // Seed the index with a second Room instance, closed before launch.
         val db = Room.databaseBuilder(context, DocDatabase::class.java, "docs.db")
@@ -166,17 +166,12 @@ class WireframeScreensTest {
             }
             composeRule.onNodeWithTag("edit_about").performScrollTo().performClick()
             composeRule.onNodeWithTag("edit_about").performTextClearance()
-            composeRule.onNodeWithTag("edit_about").performTextInput("Weekly-shop")
-            // The filename rebuilds live from the fields.
-            try {
-                composeRule.waitUntil(timeoutMillis = 15_000) {
-                    val node = composeRule.onNodeWithTag("edit_filename").fetchSemanticsNode()
-                    node.config[SemanticsProperties.EditableText].text.contains("Weekly-shop")
-                }
-            } catch (e: Throwable) {
-                screenshot(context, "13-edit-name-debug")
-                composeRule.onRoot().printToLog("WIREFRAME2")
-                throw e
+            composeRule.onNodeWithTag("edit_about").performTextInput("Weekly Shop")
+            // The filename rebuilds live from the fields (the slug
+            // title-cases each word: "Weekly Shop" -> "Weekly-Shop").
+            composeRule.waitUntil(timeoutMillis = 15_000) {
+                val node = composeRule.onNodeWithTag("edit_filename").fetchSemanticsNode()
+                node.config[SemanticsProperties.EditableText].text.contains("Weekly-Shop")
             }
             composeRule.waitUntil(timeoutMillis = 15_000) {
                 composeRule.onAllNodesWithText("valid name", substring = true)
