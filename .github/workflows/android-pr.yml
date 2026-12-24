@@ -27,7 +27,24 @@ jobs:
           keytool -genkeypair -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=DocsApp CI, OU=CI, O=CI, L=CI, ST=CI, C=US" -noprompt
           keytool -genkeypair -keystore upload.keystore -storepass ci-upload-pass -alias upload -keypass ci-upload-pass -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=DocsApp CI, OU=CI, O=CI, L=CI, ST=CI, C=US" -noprompt
       - name: Unit tests
-        run: gradle testDebugUnitTest --no-daemon
+        run: gradle testDebugUnitTest --no-daemon 2>&1 | tee /tmp/unit-test.log; test ${PIPESTATUS[0]} -eq 0
+
+      - name: Post failure log to issue 1
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          { echo "### Failed run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; echo; echo '```'; tail -n 250 /tmp/unit-test.log 2>/dev/null; echo '```'; echo; echo "**Test results:**"; for f in app/build/test-results/testDebugUnitTest/*.xml; do [ -f "$f" ] && { echo '```xml'; cat "$f"; echo '```'; }; done; } > /tmp/comment.md
+          python3 - <<'PYEOF'
+          import json, urllib.request, os
+          body = open('/tmp/comment.md').read()[:60000]
+          data = json.dumps({"body": body}).encode()
+          req = urllib.request.Request(
+              "https://api.github.com/repos/dzianisv/docs-app/issues/1/comments",
+              data=data, method="POST",
+              headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Content-Type": "application/json"})
+          print(urllib.request.urlopen(req).status)
+          PYEOF
       - name: Compile instrumented tests
         run: gradle assembleDebugAndroidTest --no-daemon
       - name: Build debug APK
