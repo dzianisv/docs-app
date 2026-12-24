@@ -8,9 +8,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.dzianisv.docsapp.ui.MainActivity
@@ -37,7 +40,10 @@ class SmokeTest {
         screenshot(context, "01-launch")
 
         // Generate the sample receipt through the real pipeline.
-        composeRule.onNodeWithText("Try sample receipt").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithText("Try sample receipt").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Try sample receipt").performScrollTo().performClick()
 
         // The proposed inbox name must start with Receipt_ (OCR of COSTCO receipt).
         composeRule.waitUntil(timeoutMillis = 60_000) {
@@ -111,8 +117,16 @@ class SmokeTest {
         try {
             val dir = File(context.getExternalFilesDir(null), "smoke-screenshots").apply { mkdirs() }
             val file = File(dir, "$name.png")
-            val automation: UiAutomation = InstrumentationRegistry.getInstrumentation().uiAutomation
-            val bitmap = automation.takeScreenshot()
+            var bitmap: android.graphics.Bitmap? = null
+            try {
+                bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
+            } catch (t: Throwable) {
+                System.err.println("captureToImage $name failed: $t")
+            }
+            if (bitmap == null) {
+                val automation: UiAutomation = InstrumentationRegistry.getInstrumentation().uiAutomation
+                bitmap = automation.takeScreenshot()
+            }
             if (bitmap != null) {
                 FileOutputStream(file).use { out -> bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out) }
                 bitmap.recycle()
