@@ -134,15 +134,21 @@ class WireframeScreensTest {
             }
             composeRule.onNodeWithTag("search_field").performClick()
             composeRule.onNodeWithTag("search_field").performTextInput("costco")
+            // The result ListItem merges its children into one semantics
+            // node, so the snippet is asserted by its text: "Seattle WA
+            // TOTAL" occurs only in the OCR snippet of the seeded doc
+            // (its fields line has no "Seattle").
             try {
                 composeRule.waitUntil(timeoutMillis = 30_000) {
-                    composeRule.onAllNodesWithTag("snippet_$docId").fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithText("Seattle WA TOTAL", substring = true)
+                        .fetchSemanticsNodes().isNotEmpty()
                 }
             } catch (e: Throwable) {
                 composeRule.onRoot().printToLog("WIREFRAME")
                 throw e
             }
-            composeRule.onNodeWithTag("search_count").assertIsDisplayed()
+            composeRule.onNodeWithText("results · searched OCR text", substring = true)
+                .assertIsDisplayed()
             screenshot(context, "11-search-snippet")
 
             // ---- Document view (wireframe screen 4) ----
