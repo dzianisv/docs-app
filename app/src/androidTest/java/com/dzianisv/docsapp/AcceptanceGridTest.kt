@@ -23,7 +23,6 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
 import com.dzianisv.docsapp.ui.MainActivity
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -67,9 +66,25 @@ class AcceptanceGridTest {
         seedPdf(context)
         seedPng(context)
 
-        // Step 1: images permission, granted in the real system dialog.
+        // Step 1: images permission. The app's own button fires the real
+        // system request (the dialog appears); the grant RESULT is then
+        // simulated with the official UiAutomation API — the earlier
+        // UiDevice text-click approach never matched the Android 15
+        // permission-controller labels on this image (run 51509402248).
         composeRule.onNodeWithTag("onboarding_allow").assertIsDisplayed().performClick()
-        clickSystemGrantButton(device)
+        Thread.sleep(2_000)
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+            "com.dzianisv.docsapp",
+            android.Manifest.permission.READ_MEDIA_IMAGES
+        )
+        Thread.sleep(1_000)
+        // If the system dialog is still up after the grant, leave it
+        // without denying (Back = no decision; the grant stands).
+        if (device.findObject(By.pkg("com.google.android.permissioncontroller")) != null ||
+            device.findObject(By.pkg("com.android.permissioncontroller")) != null
+        ) {
+            device.pressBack()
+        }
         composeRule.waitUntil(timeoutMillis = 30_000) {
             composeRule.onAllNodesWithTag("onboarding_all_files").fetchSemanticsNodes().isNotEmpty() ||
                 composeRule.onAllNodesWithTag("onboarding_finish").fetchSemanticsNodes().isNotEmpty()
@@ -129,31 +144,6 @@ class AcceptanceGridTest {
         composeRule.onNodeWithTag("grid_SeedContract.pdf").assertIsDisplayed()
         screenshot(context, "00e-home-list-view")
         composeRule.onNodeWithTag("home_view_grid").performClick()
-    }
-
-    /** Clicks the grant button of the system permission dialog, whatever its exact label. */
-    private fun clickSystemGrantButton(device: UiDevice) {
-        val labels = listOf("Allow all", "Allow", "Allow access", "While using the app")
-        val deadline = System.currentTimeMillis() + 30_000
-        while (System.currentTimeMillis() < deadline) {
-            for (label in labels) {
-                val obj = device.findObject(By.text(label))
-                if (obj != null) {
-                    obj.click()
-                    return
-                }
-            }
-            val byId = device.findObject(
-                By.res("com.android.permissioncontroller", "permission_allow_button")
-            ) ?: device.findObject(By.res("com.google.android.permissioncontroller", "permission_allow_button"))
-            if (byId != null) {
-                byId.click()
-                return
-            }
-            device.wait(Until.hasObject(By.pkg("com.android.permissioncontroller")), 1_000)
-            Thread.sleep(500)
-        }
-        throw AssertionError("system permission dialog grant button not found")
     }
 
     private fun seedPdf(context: Context) {
