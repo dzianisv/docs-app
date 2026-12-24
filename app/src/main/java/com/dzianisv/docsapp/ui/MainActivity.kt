@@ -444,9 +444,10 @@ fun ExplorerScreen(
         accepted.mapNotNull { it.isoDate?.take(4) }.distinct().sortedDescending()
     }
     val searching = query.isNotBlank()
+    val yearFilter = year
     val filtered = accepted.filter { doc ->
         (category == null || doc.category == category) &&
-            (year == null || doc.isoDate?.startsWith(year) == true) &&
+            (yearFilter == null || doc.isoDate?.startsWith(yearFilter) == true) &&
             (!searching || com.dzianisv.docsapp.core.Snippet.matchesAll(
                 query, doc.filename, doc.ocrText, doc.issuer, doc.category, doc.isoDate, doc.amount
             ))
@@ -866,11 +867,12 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
         if (result.resultCode == Activity.RESULT_OK) {
             val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
             val pageUris = scanResult?.pages?.map { it.imageUri } ?: emptyList()
+            val pdfUri = scanResult?.pdf?.uri
             if (pageUris.isNotEmpty()) {
                 // Wireframe screen 8: pages go to the review screen first.
                 vm.beginScanReview(pageUris)
-            } else if (scanResult?.pdf?.uri != null) {
-                vm.ingestUris(listOf(scanResult.pdf.uri))
+            } else if (pdfUri != null) {
+                vm.ingestUris(listOf(pdfUri))
                 goInbox()
             }
         }
