@@ -45,7 +45,9 @@ data class GridItem(
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
-    private val db = Room.databaseBuilder(app, DocDatabase::class.java, "docs.db").fallbackToDestructiveMigration(true).build()
+    private val db = Room.databaseBuilder(app, DocDatabase::class.java, "docs.db")
+        .addMigrations(DocDatabase.MIGRATION_2_3)
+        .fallbackToDestructiveMigration(true).build()
     val dao = db.dao()
     val settings = SettingsStore(app)
 
@@ -57,6 +59,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         settings.geminiApiKey.stateIn(viewModelScope, SharingStarted.Eagerly, "")
     val folderUri: StateFlow<String?> =
         settings.libraryFolderUri.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Documents found by the most recent scan (-1 = never scanned). Shown in Settings. */
+    val lastScanCount: StateFlow<Int> =
+        settings.lastScanCount.stateIn(viewModelScope, SharingStarted.Eagerly, -1)
+
+    /** Photos the one-time v0.1.7 upgrade purge removed from the index (0 = none). */
+    val purgedPhotosCount: StateFlow<Int> =
+        settings.purgedPhotosCount.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     // ---------------- Home grid: documents already on the phone ----------------
 
@@ -138,6 +148,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val seen = settings.discoverySeen.first()
                 val acceptedNames = withContext(Dispatchers.IO) { dao.acceptedFilenames().toSet() }
                 val merged = (media + saf).distinctBy { it.uri.toString() }
+                // Settings shows the last scan result — documents only,
+                // photos are never counted (they are never discovered).
+                settings.setLastScanCount(merged.size)
                 _deviceDocs.value = Discovery.listNew(merged, seen, acceptedNames)
                 if (manual) {
                     _message.value = "${_deviceDocs.value.size} unprocessed document(s) on this phone — see the Home grid"
@@ -153,7 +166,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Tapping a "New" grid item: mark it seen and run the rename pipeline on it. */
     fun ingestFound(found: Discovery.Found) {
         viewModelScope.launch { settings.addDiscoverySeen(listOf(found.uri.toString())) }
-        ingestUris(listOf(found.uri))
+        val source =
+            if (found.origin == "saf") DocEntity.SOURCE_SAF else DocEntity.SOURCE_DISCOVERED
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                ingestOne(found.uri, source, found.name)
+            } catch (e: Exception) {
+                _message.value = "Import failed: ${e.message}"
+            } finally {
+                _busy.value = false
+            }
+        }
     }
 
     private val _busy = MutableStateFlow(false)
@@ -167,13 +191,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun libraryDir(): File =
         File(getApplication<Application>().filesDir, "library").apply { mkdirs() }
 
-    /** Entry point for picked / shared / scanned files. */
-    fun ingestUris(uris: List<Uri>) {
+    /**
+     * Entry point for picked / shared files — an explicit user action, so
+     * ANY file type may come in (including photos; the documents-only
+     * rule governs auto-discovery, never the user's own picks).
+     */
+    fun ingestUris(uris: List<Uri>, source: String = DocEntity.SOURCE_IMPORT) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             _busy.value = true
             try {
-                for (uri in uris) ingestOne(uri)
+                for (uri in uris) ingestOne(uri, source, null)
             } catch (e: Exception) {
                 _message.value = "Import failed: ${e.message}"
             } finally {
@@ -182,14 +210,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun ingestOne(source: Uri) {
+    private suspend fun ingestOne(source: Uri, sourceTag: String, knownName: String?) {
         val ctx = getApplication<Application>()
         val mime = ctx.contentResolver.getType(source)
+        val displayName = knownName ?: displayNameOf(source)
+        // Preserve the real extension: a .docx must stay a .docx (v0.1.6
+        // turned every unknown type into a fake .jpg).
+        val nameExt = displayName?.substringAfterLast('.', "")
+            ?.lowercase()?.takeIf { it.length in 1..5 && it.all { c -> c.isLetterOrDigit() } }
         val ext = when {
             mime == "application/pdf" -> "pdf"
+            !nameExt.isNullOrBlank() -> nameExt
             mime?.startsWith("image/") == true -> mime.substringAfter('/').replace("jpeg", "jpg")
             source.lastPathSegment?.endsWith(".pdf", true) == true -> "pdf"
-            else -> "jpg"
+            else -> "dat"
         }
         val local = File(pendingDir(), "${UUID.randomUUID()}.$ext")
         withContext(Dispatchers.IO) {
@@ -197,7 +231,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 local.outputStream().use { input.copyTo(it) }
             } ?: throw IllegalStateException("Cannot read $source")
         }
-        processLocalFile(local, ext)
+        processLocalFile(local, ext, sourceTag, displayName)
+    }
+
+    /** Display name for a content/file URI, when the provider offers one. */
+    private suspend fun displayNameOf(uri: Uri): String? = withContext(Dispatchers.IO) {
+        try {
+            getApplication<Application>().contentResolver
+                .query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+        } catch (e: Exception) {
+            null
+        }
     }
 
     /** Generates the sample receipt and runs the real pipeline on it. */
@@ -209,7 +256,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) {
                     local.outputStream().use { SampleReceipt.bitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
                 }
-                processLocalFile(local, "png")
+                processLocalFile(local, "png", DocEntity.SOURCE_SAMPLE, "Sample receipt.png")
             } catch (e: Exception) {
                 android.util.Log.e("DocsAppPipeline", "sample failed", e)
                 _message.value = "Sample failed: ${e.message}"
@@ -219,13 +266,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun processLocalFile(local: File, ext: String) {
+    private suspend fun processLocalFile(
+        local: File,
+        ext: String,
+        source: String,
+        originalName: String?
+    ) {
         val ctx = getApplication<Application>()
+        // OCR only makes sense for PDFs and images. Office/text documents
+        // are named from their file name instead of being fed to OCR.
         val ocrText = try {
             if (ext == "pdf") {
                 val bmp = withContext(Dispatchers.IO) { Ocr.pdfFirstPage(local) }
                 if (bmp != null) Ocr.fromBitmap(bmp) else ""
-            } else {
+            } else if (ext in IMAGE_EXTS_FOR_OCR) {
                 val first = Ocr.fromUri(ctx, Uri.fromFile(local))
                 if (first.isNotBlank()) {
                     first
@@ -238,12 +292,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         Ocr.fromBitmap(scaled)
                     } else ""
                 }
+            } else {
+                ""
             }
         } catch (e: Exception) {
             ""
         }
         android.util.Log.i("DocsAppPipeline", "OCR ext=$ext len=${ocrText.length} text=${ocrText.take(200).replace("\n", " | ")}")
         var extracted = RuleExtractor.extract(ocrText)
+        if (ocrText.isBlank() && !originalName.isNullOrBlank()) {
+            // No readable text (Office/text file, or an unreadable image):
+            // name the proposal from the original file name — its base
+            // becomes the description, a date in the name is kept.
+            val base = originalName.substringBeforeLast('.', originalName)
+            extracted = com.dzianisv.docsapp.core.ExtractedDoc(
+                category = "Other",
+                isoDate = RuleExtractor.extractDate(originalName),
+                issuer = null,
+                amount = null,
+                desc = base.takeIf { it.isNotBlank() },
+                confidence = 0.3
+            )
+        }
         val key = settings.geminiApiKey.first()
         if (key.isNotBlank() && ocrText.isNotBlank()) {
             GeminiClient.refine(key, ocrText)?.let { extracted = it }
@@ -280,7 +350,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 uriString = local.absolutePath,
                 localPath = local.absolutePath,
                 sha256 = sha,
-                confidence = extracted.confidence
+                confidence = extracted.confidence,
+                source = source
             )
         )
     }
@@ -294,7 +365,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val file = File(path)
                 if (!file.exists()) return@launch
                 dao.delete(doc.id)
-                processLocalFile(file, file.extension.lowercase())
+                // The original base name survives as the doc's desc —
+                // feed it back so a re-run rebuilds the same proposal.
+                val origName = doc.desc?.let { "$it.${file.extension}" } ?: doc.filename
+                processLocalFile(file, file.extension.lowercase(), doc.source, origName)
             } catch (e: Exception) {
                 _message.value = "Rescan failed: ${e.message}"
             } finally {
@@ -559,12 +633,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val f = File(single.filePath)
                     val target = File(pendingDir(), "scan-${UUID.randomUUID()}.jpg")
                     withContext(Dispatchers.IO) { f.copyTo(target, overwrite = true); f.delete() }
-                    processLocalFile(target, "jpg")
+                    processLocalFile(target, "jpg", DocEntity.SOURCE_SCAN, "Scanned page.jpg")
                 } else {
                     val pdfFile = File(pendingDir(), "scan-${UUID.randomUUID()}.pdf")
                     withContext(Dispatchers.IO) { writePagesPdf(pages, pdfFile) }
                     withContext(Dispatchers.IO) { pages.forEach { File(it.filePath).delete() } }
-                    processLocalFile(pdfFile, "pdf")
+                    processLocalFile(pdfFile, "pdf", DocEntity.SOURCE_SCAN, "Scanned document.pdf")
                 }
                 _message.value = "Scan ready — review the proposed name in the Inbox"
             } catch (e: Exception) {
@@ -984,7 +1058,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     _message.value = "Found ${fresh.size} document(s) — processing"
                     for (item in fresh) {
-                        try { ingestOne(item.uri) } catch (e: Exception) { /* skip unreadable */ }
+                        try {
+                            ingestOne(item.uri, DocEntity.SOURCE_DISCOVERED, item.name)
+                        } catch (e: Exception) { /* skip unreadable */ }
                     }
                 }
             } catch (e: Exception) {
@@ -1087,6 +1163,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    // ---------------- v0.1.7 upgrade purge ----------------
+
+    private val IMAGE_EXTS_FOR_OCR = setOf("jpg", "jpeg", "png", "webp")
+
+    init {
+        runUpgradePurge()
+    }
+
+    /**
+     * One-time migration (v0.1.7): remove indexed photos that slipped in
+     * through the old image-inclusive auto-discovery — photos are not
+     * documents (Den, 2026-12-23). Only index rows (and the app's own
+     * pending copies of them) are removed; the original files on the
+     * phone are never touched. Accepted library items, imports, scans
+     * and SAF-folder items stay — see Discovery.isPurgeableImage.
+     * The count is recorded for the Settings scan-result line.
+     */
+    private fun runUpgradePurge() {
+        viewModelScope.launch {
+            try {
+                if (settings.purgeDone.first()) return@launch
+                val doomed = withContext(Dispatchers.IO) {
+                    dao.allDocs().filter {
+                        Discovery.isPurgeableImage(it.source, it.status, it.filename, it.localPath)
+                    }
+                }
+                for (doc in doomed) {
+                    withContext(Dispatchers.IO) {
+                        // Only the app's own pending copy is deleted.
+                        doc.localPath?.let { path ->
+                            val file = File(path)
+                            if (file.parentFile?.absolutePath == pendingDir().absolutePath) {
+                                file.delete()
+                            }
+                        }
+                    }
+                    dao.delete(doc.id)
+                }
+                settings.setPurgeResult(doomed.size)
+                if (doomed.isNotEmpty()) {
+                    _message.value =
+                        "Removed ${doomed.size} photo(s) that were indexed as documents — photos are not documents"
+                }
+            } catch (e: Exception) {
+                // A failed purge must never block the app; it retries next launch.
+            }
+        }
     }
 
     companion object {

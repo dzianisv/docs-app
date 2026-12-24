@@ -7,22 +7,85 @@ import android.provider.MediaStore
 import androidx.documentfile.provider.DocumentFile
 
 /**
- * Finds documents already on the phone, from the same MediaStore sources
- * the Android Files app surfaces: PDFs and images in Documents, Downloads,
- * Pictures and DCIM (where scanner apps put their output), plus the
- * user-picked SAF folder.
+ * Finds documents already on the phone. Auto-discovery mirrors the
+ * Android Files app's "Documents" category (Den, 2026-12-23): it filters
+ * by document MIME type, not by folder or content. Plain image files
+ * (camera photos, screenshots) are NEVER auto-discovered — the Files
+ * app puts them under "Images", and so do we. Images become documents
+ * only via the app's scanner, an explicit import/share, or the
+ * user-picked SAF library folder ([scanFolder]).
  *
- * Scoped storage: images are covered by READ_MEDIA_IMAGES; PDFs owned by
- * other apps need All files access (MANAGE_EXTERNAL_STORAGE) or a SAF
- * folder pick — the first-launch onboarding asks for exactly those.
+ * Scoped storage: document files owned by other apps need All files
+ * access (MANAGE_EXTERNAL_STORAGE) or a SAF folder pick — the
+ * first-launch onboarding asks for exactly those.
  */
 object Discovery {
-    data class Found(val uri: Uri, val name: String, val mime: String? = null) {
+    data class Found(
+        val uri: Uri,
+        val name: String,
+        val mime: String? = null,
+        /** "media" = MediaStore auto-discovery; "saf" = user-picked library folder. */
+        val origin: String = "media"
+    ) {
         val isPdf: Boolean
             get() = mime == "application/pdf" || name.endsWith(".pdf", true)
+        val isImage: Boolean
+            get() = isImageFile(name, mime)
     }
 
-    private val DOC_MIMES = setOf("application/pdf", "image/jpeg", "image/png")
+    /** The document MIME set the Files app's Documents category shows. */
+    val DOCUMENT_MIMES = setOf(
+        "application/pdf",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.ms-excel",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.ms-powerpoint",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "text/plain",
+        "application/rtf",
+        "text/rtf",
+        "text/csv",
+        "application/vnd.oasis.opendocument.text",
+        "application/vnd.oasis.opendocument.spreadsheet",
+        "application/vnd.oasis.opendocument.presentation",
+        "application/epub+zip"
+    )
+
+    private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp")
+
+    /** True when [mime] is one of the auto-discovered document types. */
+    fun isDocumentMime(mime: String?): Boolean =
+        mime != null && mime.lowercase() in DOCUMENT_MIMES
+
+    /** True when the file is a plain image (photo/screenshot), by MIME or extension. */
+    fun isImageFile(name: String, mime: String?): Boolean {
+        if (mime != null && mime.lowercase().startsWith("image/")) return true
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return ext in IMAGE_EXTS
+    }
+
+    /**
+     * v0.1.7 upgrade purge (pure, unit-tested): an indexed row is removed
+     * when it is an image whose source is auto-discovery. Rows written
+     * before the source column existed are "legacy": a pending legacy
+     * image is purged unless its pending copy came from the scanner or
+     * the sample (those file names carry the scan-/sample- prefix) —
+     * import copies and discovery copies are both UUID-named, and the
+     * auto-discovered junk is exactly what this purge exists to remove.
+     * Accepted rows are the user's library and always stay, as do
+     * imported/scanned/SAF rows under the new source tagging.
+     */
+    fun isPurgeableImage(source: String, status: String, filename: String, localPath: String?): Boolean {
+        if (!isImageFile(filename, null)) return false
+        if (source == "discovered") return true
+        if (source != "legacy") return false
+        if (status != "PENDING") return false
+        val base = localPath?.substringAfterLast('/') ?: return true
+        return !base.startsWith("scan-") && !base.startsWith("sample-")
+    }
+
+    private val SAF_MIMES = setOf("application/pdf", "image/jpeg", "image/png")
 
     fun findDocuments(context: Context): List<Found> {
         val results = LinkedHashMap<String, Found>()
@@ -34,18 +97,11 @@ object Discovery {
                 MediaStore.Files.FileColumns.MIME_TYPE,
                 MediaStore.Files.FileColumns.RELATIVE_PATH
             )
-            val selection = "(" +
-                "${MediaStore.Files.FileColumns.MIME_TYPE} = ? OR " +
-                "${MediaStore.Files.FileColumns.MIME_TYPE} = ? OR " +
-                "${MediaStore.Files.FileColumns.MIME_TYPE} = ?) AND (" +
-                "${MediaStore.Files.FileColumns.RELATIVE_PATH} LIKE ? OR " +
-                "${MediaStore.Files.FileColumns.RELATIVE_PATH} LIKE ? OR " +
-                "${MediaStore.Files.FileColumns.RELATIVE_PATH} LIKE ? OR " +
-                "${MediaStore.Files.FileColumns.RELATIVE_PATH} LIKE ?)"
-            val args = arrayOf(
-                "application/pdf", "image/jpeg", "image/png",
-                "Documents/%", "Download/%", "Pictures/%", "DCIM/%"
-            )
+            // Documents only, by MIME type, anywhere on shared storage —
+            // the same rule the Files app's Documents category applies.
+            val placeholders = DOCUMENT_MIMES.joinToString(", ") { "?" }
+            val selection = "${MediaStore.Files.FileColumns.MIME_TYPE} IN ($placeholders)"
+            val args = DOCUMENT_MIMES.toTypedArray()
             context.contentResolver.query(
                 collection, projection, selection, args,
                 "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
@@ -70,7 +126,11 @@ object Discovery {
         return results.values.toList()
     }
 
-    /** Lists documents inside the user-picked SAF folder (depth <= 2). */
+    /**
+     * Lists documents inside the user-picked SAF folder (depth <= 2).
+     * The picked folder is the user's document library by definition, so
+     * images inside it DO count as documents (unlike auto-discovery).
+     */
     fun scanFolder(context: Context, treeUriString: String): List<Found> {
         val results = mutableListOf<Found>()
         try {
@@ -84,11 +144,11 @@ object Discovery {
                     } else {
                         val name = child.name ?: continue
                         val type = child.type
-                        if (DOC_MIMES.contains(type ?: "") ||
+                        if (SAF_MIMES.contains(type ?: "") || isDocumentMime(type) ||
                             name.endsWith(".pdf", true) || name.endsWith(".jpg", true) ||
                             name.endsWith(".jpeg", true) || name.endsWith(".png", true)
                         ) {
-                            results += Found(child.uri, name, type)
+                            results += Found(child.uri, name, type, origin = "saf")
                         }
                     }
                 }

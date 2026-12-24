@@ -3,6 +3,7 @@ package com.dzianisv.docsapp.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -50,6 +51,32 @@ class SettingsStore(private val context: Context) {
     suspend fun setLibraryFolderUri(value: String?) {
         context.dataStore.edit { prefs ->
             if (value == null) prefs.remove(folderKey) else prefs[folderKey] = value
+        }
+    }
+
+    // ---------------- v0.1.7: last scan result + upgrade purge ----------------
+
+    private val lastScanCountKey = intPreferencesKey("last_scan_count")
+    private val purgedPhotosKey = intPreferencesKey("purged_photos_count")
+    private val purgeDoneKey = booleanPreferencesKey("purge_v017_done")
+
+    /** Documents found by the most recent scan; -1 = never scanned. */
+    val lastScanCount: Flow<Int> = context.dataStore.data.map { it[lastScanCountKey] ?: -1 }
+
+    /** How many indexed photos the one-time v0.1.7 purge removed (0 = none). */
+    val purgedPhotosCount: Flow<Int> = context.dataStore.data.map { it[purgedPhotosKey] ?: 0 }
+
+    /** True once the v0.1.7 upgrade purge has run (even if it removed 0). */
+    val purgeDone: Flow<Boolean> = context.dataStore.data.map { it[purgeDoneKey] ?: false }
+
+    suspend fun setLastScanCount(value: Int) {
+        context.dataStore.edit { it[lastScanCountKey] = value }
+    }
+
+    suspend fun setPurgeResult(removedCount: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[purgedPhotosKey] = removedCount
+            prefs[purgeDoneKey] = true
         }
     }
 }

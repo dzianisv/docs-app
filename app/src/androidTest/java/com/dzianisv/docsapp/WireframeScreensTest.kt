@@ -76,6 +76,7 @@ class WireframeScreensTest {
 
         // Seed the index with a second Room instance, closed before launch.
         val db = Room.databaseBuilder(context, DocDatabase::class.java, "docs.db")
+            .addMigrations(DocDatabase.MIGRATION_2_3)
             .fallbackToDestructiveMigration(true).build()
         val docId = runBlocking {
             db.dao().insert(
@@ -91,7 +92,11 @@ class WireframeScreensTest {
                     uriString = src.absolutePath,
                     localPath = null,
                     sha256 = "wireframe-seed-0001",
-                    confidence = 1.0
+                    confidence = 1.0,
+                    // Tagged as a user-brought file: the v0.1.7 upgrade
+                    // purge must never remove it (it removes only
+                    // auto-discovered photos).
+                    source = DocEntity.SOURCE_IMPORT
                 )
             )
         }

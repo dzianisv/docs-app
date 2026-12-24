@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.printToLog
@@ -32,12 +33,18 @@ import java.io.FileOutputStream
 import java.io.OutputStream
 
 /**
- * The v0.1.5 acceptance test, mirroring Den's wording on the spec page:
+ * The acceptance test, mirroring Den's wording on the spec page:
  * fresh install -> grant permissions through the app's own first-launch
  * onboarding -> the documents already on the phone are visible in the
  * home grid. Zero import taps. An empty grid here fails the build.
  *
- * The seeded documents are inserted into MediaStore by the test process
+ * v0.1.7 (Den, 2026-12-23): the grid shows DOCUMENTS ONLY — the same
+ * rule as the Files app's Documents category. The test seeds a PDF and
+ * a text file (documents: must appear) plus a camera photo in
+ * DCIM/Camera and a screenshot in Pictures/Screenshots (not documents:
+ * must NOT appear, whatever their content).
+ *
+ * The seeded files are inserted into MediaStore by the test process
  * BEFORE any permission is granted (the app is already launched, sitting
  * on the onboarding screen — nothing has been scanned yet, because the
  * app has no access). Grant results are produced by the real system
@@ -59,10 +66,12 @@ class AcceptanceGridTest {
         composeRule.onNodeWithTag("onboarding_screen").assertIsDisplayed()
         screenshot(context, "00-onboarding")
 
-        // Seed two documents on the device storage (Documents-equivalent
-        // Download collection for the PDF, Pictures for the image).
+        // Seed two documents (a PDF, a text file) and two non-documents
+        // (a camera photo, a screenshot) on the device storage.
         seedPdf(context)
-        seedPng(context)
+        seedTxt(context)
+        seedPhoto(context)
+        seedScreenshot(context)
 
         // Step 1: images permission. The grant RESULT is produced with the
         // official UiAutomation API BEFORE the app's own button is tapped,
@@ -124,15 +133,28 @@ class AcceptanceGridTest {
         // The grid must now list the seeded documents — no import tap.
         try {
             composeRule.waitUntil(timeoutMillis = 60_000) {
-                textExists("SeedContract.pdf") && textExists("SeedReceipt.png")
+                textExists("SeedContract.pdf") && textExists("SeedNotes.txt")
             }
         } catch (e: Throwable) {
             composeRule.onRoot().printToLog("ACCEPTANCE")
             throw AssertionError("home grid did not show the seeded documents", e)
         }
+        // Documents only: the camera photo and the screenshot must NOT be
+        // in the grid. Give the scan a moment to settle, then check.
+        Thread.sleep(3_000)
+        assertTrue(
+            "camera photos are not documents and must not appear in the grid",
+            composeRule.onAllNodesWithText("PXL_test.jpg", substring = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
+        assertTrue(
+            "screenshots are not documents and must not appear in the grid",
+            composeRule.onAllNodesWithText("Screenshot_test.png", substring = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
         screenshot(context, "00d-home-grid-seeded")
         composeRule.onNodeWithTag("grid_SeedContract.pdf").assertIsDisplayed()
-        composeRule.onNodeWithTag("grid_SeedReceipt.png").assertIsDisplayed()
+        composeRule.onNodeWithTag("grid_SeedNotes.txt").assertIsDisplayed()
         assertTrue(
             "seeded docs must be badged as New",
             composeRule.onAllNodesWithText("New").fetchSemanticsNodes().isNotEmpty()
@@ -152,6 +174,18 @@ class AcceptanceGridTest {
         composeRule.onNodeWithTag("grid_SeedContract.pdf").assertIsDisplayed()
         screenshot(context, "00e-home-list-view")
         composeRule.onNodeWithTag("home_view_grid").performClick()
+
+        // Settings carries the last scan result line: "N documents" —
+        // the documents-only behaviour is stated, not silent (v0.1.7).
+        composeRule.onNodeWithText("Settings").performClick()
+        composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("settings_scan_result") }
+        composeRule.onNodeWithTag("settings_scan_result").assertIsDisplayed()
+        assertTrue(
+            "settings must state the scan result as a document count",
+            composeRule.onAllNodesWithText("documents", substring = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        )
+        screenshot(context, "00f-settings-scan-result")
     }
 
     /**
@@ -219,18 +253,56 @@ class AcceptanceGridTest {
         pdf.close()
     }
 
-    private fun seedPng(context: Context) {
-        val bitmap = Bitmap.createBitmap(800, 1000, Bitmap.Config.ARGB_8888)
+    /** A text-bearing document file in Documents/ — a document, must appear. */
+    private fun seedTxt(context: Context) {
+        val text = "SEED NOTES\nQuarterly planning notes.\nBudget approved for 2027.\n"
+        insertMedia(
+            context,
+            MediaStore.Files.getContentUri("external"),
+            "Documents/",
+            "SeedNotes.txt",
+            "text/plain"
+        ) { out -> out.write(text.toByteArray(Charsets.UTF_8)) }
+    }
+
+    /** A camera-style photo (landscape, no text) in DCIM/Camera — not a document. */
+    private fun seedPhoto(context: Context) {
+        val bitmap = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        canvas.drawColor(Color.WHITE)
-        val paint = Paint().apply { textSize = 44f; color = Color.BLACK }
-        canvas.drawText("SEED RECEIPT", 60f, 140f, paint)
-        canvas.drawText("Store - total 12.50", 60f, 220f, paint)
+        canvas.drawColor(Color.rgb(135, 180, 230)) // sky
+        val ground = Paint().apply { color = Color.rgb(90, 140, 70) }
+        canvas.drawRect(0f, 520f, 1200f, 800f, ground)
+        val sun = Paint().apply { color = Color.rgb(250, 215, 90) }
+        canvas.drawCircle(950f, 160f, 70f, sun)
         insertMedia(
             context,
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            "Pictures/",
-            "SeedReceipt.png",
+            "DCIM/Camera/",
+            "PXL_test.jpg",
+            "image/jpeg"
+        ) { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out) }
+    }
+
+    /** A settings-style screenshot in Pictures/Screenshots — not a document. */
+    private fun seedScreenshot(context: Context) {
+        val bitmap = Bitmap.createBitmap(800, 1200, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.rgb(245, 245, 245))
+        val bar = Paint().apply { color = Color.rgb(70, 70, 70) }
+        canvas.drawRect(0f, 0f, 800f, 110f, bar)
+        val row = Paint().apply { color = Color.WHITE }
+        val line = Paint().apply { color = Color.rgb(180, 180, 180) }
+        for (i in 0 until 6) {
+            val top = 150f + i * 165f
+            canvas.drawRect(30f, top, 770f, top + 130f, row)
+            canvas.drawRect(60f, top + 30f, 420f, top + 55f, line)
+            canvas.drawRect(60f, top + 75f, 620f, top + 95f, line)
+        }
+        insertMedia(
+            context,
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            "Pictures/Screenshots/",
+            "Screenshot_test.png",
             "image/png"
         ) { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
     }
