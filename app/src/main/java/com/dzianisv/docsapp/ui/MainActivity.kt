@@ -658,10 +658,12 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
                             "Last scan: $lastScanCount documents. Photos and screenshots are not documents and are never listed."
                         } else {
                             "Not scanned yet. Photos and screenshots are not documents and are never listed."
-                        },
-                        modifier = Modifier.testTag("settings_scan_result")
+                        }
                     )
-                }
+                },
+                // The tag sits on the ListItem itself: ListItem merges
+                // its descendants' semantics, which swallows child tags.
+                modifier = Modifier.testTag("settings_scan_result")
             )
             OutlinedButton(
                 onClick = { vm.rescan(manual = true) },
@@ -672,10 +674,10 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
                     headlineContent = { Text("Photos removed from the index") },
                     supportingContent = {
                         Text(
-                            "$purgedPhotos photo(s) that were indexed as documents were removed by the v0.1.7 update. The original files on your phone were not touched.",
-                            modifier = Modifier.testTag("settings_purge_note")
+                            "$purgedPhotos photo(s) that were indexed as documents were removed by the documents-only update. The original files on your phone were not touched."
                         )
-                    }
+                    },
+                    modifier = Modifier.testTag("settings_purge_note")
                 )
             }
         }
