@@ -128,6 +128,14 @@ class RuleExtractorTest {
     }
 
     @Test
+    fun extractsAmountWhenOcrScramblesLines() {
+        // ML Kit grouped this receipt by columns: labels and amounts apart.
+        // Invariant: total 124.50 + change 5.50 = cash 130.00.
+        val scrambled = "COSTCO WHOLESALE\nStore 123 Seattle WA\nTOTAL\nCash\n4.25\n8.49\n\$124.50\n\$130.00\nTHANK YOU\nChange \$5.50"
+        assertEquals("124.50", RuleExtractor.extractAmount(scrambled))
+    }
+
+    @Test
     fun blankTextIsOther() {
         val doc = RuleExtractor.extract("")
         assertEquals("Other", doc.category)

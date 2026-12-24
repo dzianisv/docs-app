@@ -15,7 +15,10 @@ gradle installDebug --no-daemon
 adb shell pm grant com.dzianisv.docsapp android.permission.READ_MEDIA_IMAGES || true
 gradle connectedDebugAndroidTest --no-daemon
 STATUS=$?
-adb shell "ls -laR /sdcard/Android/data/com.dzianisv.docsapp/files/" > "$RUN_DIR/adb-ls.txt" 2>&1 || true
-adb pull /sdcard/Android/data/com.dzianisv.docsapp/files/smoke-screenshots "$RUN_DIR/" || true
+# Android 11+ blocks shell access to Android/data; the test saves
+# screenshots to the app-internal dir, pulled via run-as (debug build).
+for f in 01-launch.png 02-inbox-proposal.png 03-explorer.png 04-done.png 05-signature-pad.png 06-sign-screen.png 07-signed-in-explorer.png; do
+  adb exec-out run-as com.dzianisv.docsapp cat "files/smoke-screenshots/$f" > "$RUN_DIR/$f" 2>/dev/null || true
+done
 ls -la "$RUN_DIR" || true
 exit $STATUS

@@ -53,6 +53,25 @@ object RuleExtractor {
     fun extractAmount(text: String): String? {
         totalRe.find(text)?.let { return it.groupValues[2].replace(",", "") }
         val all = moneyRe.findAll(text).map { it.groupValues[1].replace(",", "") }.toList()
+        if (all.isEmpty()) return null
+        // Receipt invariant, useful when OCR scrambles lines and the TOTAL
+        // label lands far from its amount: total + change = cash tendered.
+        // If such a triple exists, the total is the amount that is neither
+        // the cash nor the change.
+        val values = all.mapNotNull { it.toDoubleOrNull() }.distinct()
+        if (text.contains("TOTAL", ignoreCase = true) && values.size >= 3) {
+            for (cash in values) {
+                for (change in values) {
+                    if (change >= cash) continue
+                    val total = cash - change
+                    val match = values.firstOrNull { kotlin.math.abs(it - total) < 0.011 }
+                    if (match != null && match != change) {
+                        return if (match % 1.0 == 0.0) match.toInt().toString() + ".00"
+                               else "%.2f".format(java.util.Locale.US, match)
+                    }
+                }
+            }
+        }
         return all.maxByOrNull { it.toDoubleOrNull() ?: 0.0 }
     }
 

@@ -122,7 +122,7 @@ class SmokeTest {
 
     private fun screenshot(context: Context, name: String) {
         try {
-            val dir = File(context.getExternalFilesDir(null), "smoke-screenshots").apply { mkdirs() }
+            val dir = File(context.filesDir, "smoke-screenshots").apply { mkdirs() }
             val file = File(dir, "$name.png")
             var bitmap: android.graphics.Bitmap? = null
             try {
