@@ -141,4 +141,22 @@ class RuleExtractorTest {
         assertEquals("Other", doc.category)
         assertTrue(doc.confidence <= 0.2)
     }
+
+    @Test
+    fun validateAcceptsBuiltNames() {
+        assertEquals(null, FilenameBuilder.validate("Receipt_2026-12-23_Costco-Wholesale_124-50_Groceries.pdf"))
+        assertEquals(null, FilenameBuilder.validate("Other_scan.jpg"))
+    }
+
+    @Test
+    fun validateRejectsBadNames() {
+        assertTrue(FilenameBuilder.validate("") != null)
+        assertTrue(FilenameBuilder.validate("a".repeat(81) + ".pdf") != null)
+        assertTrue(FilenameBuilder.validate(".hidden.pdf") != null)
+        assertTrue(FilenameBuilder.validate("Receipt 2026.pdf") != null) // spaces are not slug chars
+        assertTrue(FilenameBuilder.validate("Receipt/2026.pdf") != null)
+        assertTrue(FilenameBuilder.validate("Receipt..pdf") != null)
+        assertTrue(FilenameBuilder.validate("Receipt_2026") != null) // no extension
+        assertTrue(FilenameBuilder.validate("Receipt_2026.pd f") != null)
+    }
 }

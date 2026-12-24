@@ -335,6 +335,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _busy.value = true
             try {
+                val finalName = acceptInternal(doc)
+                _message.value = "Saved as $finalName"
+            } catch (e: Exception) {
+                _message.value = "Accept failed: ${e.message}"
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    /** Shared accept core (single accept + batch): copy into the library under a collision-free built name, mark accepted, return the final name. */
+    private suspend fun acceptInternal(doc: DocEntity): String {
                 val ctx = getApplication<Application>()
                 val source = File(doc.localPath ?: doc.uriString)
                 val ext = doc.filename.substringAfterLast('.', "pdf")
@@ -377,15 +389,343 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         localPath = null
                     )
                 )
-                _message.value = "Saved as $finalName"
-            } catch (e: Exception) {
-                _message.value = "Accept failed: ${e.message}"
+                return finalName
+    }
+
+    /** Batch state (wireframe screen 11): accept every pending doc whose proposed name is at least 95% confident, in one tap. */
+    fun acceptAllHighConfidence() {
+        viewModelScope.launch {
+            val targets = pending.value.filter { it.confidence >= 0.95 }
+            if (targets.isEmpty()) return@launch
+            _busy.value = true
+            var done = 0
+            try {
+                for (doc in targets) {
+                    try {
+                        acceptInternal(doc)
+                        done++
+                    } catch (e: Exception) { /* one bad doc must not stop the batch */ }
+                }
+                _message.value = "Accepted $done of ${targets.size} document(s)"
             } finally {
                 _busy.value = false
             }
         }
     }
 
+
+    // ---------------- Scan review (wireframe screen 8) ----------------
+
+    data class ScanPageState(
+        val id: String,
+        val filePath: String,
+        val filter: com.dzianisv.docsapp.core.PageFilter =
+            com.dzianisv.docsapp.core.PageFilter.ORIGINAL
+    )
+
+    private val _scanPages = MutableStateFlow<List<ScanPageState>?>(null)
+    val scanPages: StateFlow<List<ScanPageState>?> = _scanPages
+    private val _reviewActive = MutableStateFlow(false)
+    val reviewActive: StateFlow<Boolean> = _reviewActive
+
+    private fun scanDir(): File =
+        File(getApplication<Application>().filesDir, "scanpages").apply { mkdirs() }
+
+    /** Copies scanner page URIs into the scan dir and opens the review screen. */
+    fun beginScanReview(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                val ctx = getApplication<Application>()
+                val pages = withContext(Dispatchers.IO) {
+                    uris.map { uri ->
+                        val file = File(scanDir(), "page-${UUID.randomUUID()}.jpg")
+                        ctx.contentResolver.openInputStream(uri)?.use { input ->
+                            file.outputStream().use { input.copyTo(it) }
+                        } ?: throw IllegalStateException("Cannot read scanned page")
+                        ScanPageState(id = UUID.randomUUID().toString(), filePath = file.absolutePath)
+                    }
+                }
+                _scanPages.value = pages
+                _reviewActive.value = true
+            } catch (e: Exception) {
+                _message.value = "Scan failed: ${e.message}"
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    fun setScanPageFilter(id: String, filter: com.dzianisv.docsapp.core.PageFilter) {
+        _scanPages.value = _scanPages.value?.map { if (it.id == id) it.copy(filter = filter) else it }
+    }
+
+    fun moveScanPage(id: String, direction: Int) {
+        val pages = _scanPages.value ?: return
+        val index = pages.indexOfFirst { it.id == id }
+        val target = index + direction
+        if (index < 0 || target < 0 || target >= pages.size) return
+        val mutable = pages.toMutableList()
+        val item = mutable.removeAt(index)
+        mutable.add(target, item)
+        _scanPages.value = mutable
+    }
+
+    fun deleteScanPage(id: String) {
+        val pages = _scanPages.value ?: return
+        val page = pages.firstOrNull { it.id == id } ?: return
+        viewModelScope.launch { withContext(Dispatchers.IO) { File(page.filePath).delete() } }
+        val rest = pages.filter { it.id != id }
+        if (rest.isEmpty()) {
+            _scanPages.value = null
+            _reviewActive.value = false
+        } else {
+            _scanPages.value = rest
+        }
+    }
+
+    /** Retake: replace one page with a fresh scanner result (first page of the result). */
+    fun replaceScanPage(id: String, uris: List<Uri>) {
+        val first = uris.firstOrNull() ?: return
+        viewModelScope.launch {
+            try {
+                val ctx = getApplication<Application>()
+                val file = withContext(Dispatchers.IO) {
+                    val f = File(scanDir(), "page-${UUID.randomUUID()}.jpg")
+                    ctx.contentResolver.openInputStream(first)?.use { input ->
+                        f.outputStream().use { input.copyTo(it) }
+                    } ?: throw IllegalStateException("Cannot read scanned page")
+                    f
+                }
+                _scanPages.value = _scanPages.value?.map {
+                    if (it.id == id) {
+                        viewModelScope.launch { withContext(Dispatchers.IO) { File(it.filePath).delete() } }
+                        it.copy(filePath = file.absolutePath)
+                    } else it
+                }
+            } catch (e: Exception) {
+                _message.value = "Retake failed: ${e.message}"
+            }
+        }
+    }
+
+    /** Add page: append fresh scanner results to the session. */
+    fun appendScanPages(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val ctx = getApplication<Application>()
+                val added = withContext(Dispatchers.IO) {
+                    uris.map { uri ->
+                        val f = File(scanDir(), "page-${UUID.randomUUID()}.jpg")
+                        ctx.contentResolver.openInputStream(uri)?.use { input ->
+                            f.outputStream().use { input.copyTo(it) }
+                        } ?: throw IllegalStateException("Cannot read scanned page")
+                        ScanPageState(id = UUID.randomUUID().toString(), filePath = f.absolutePath)
+                    }
+                }
+                _scanPages.value = (_scanPages.value ?: emptyList()) + added
+            } catch (e: Exception) {
+                _message.value = "Add page failed: ${e.message}"
+            }
+        }
+    }
+
+    fun cancelScanReview() {
+        val pages = _scanPages.value ?: emptyList()
+        viewModelScope.launch { withContext(Dispatchers.IO) { pages.forEach { File(it.filePath).delete() } } }
+        _scanPages.value = null
+        _reviewActive.value = false
+    }
+
+    /**
+     * "Done — name it": a single unfiltered image page goes through the
+     * normal pipeline as-is; anything else (multi-page, or any filter)
+     * is rendered into one multi-page PDF first, then processed — the
+     * proposal lands in the Inbox.
+     */
+    fun finishScanReview() {
+        val pages = _scanPages.value ?: return
+        _scanPages.value = null
+        _reviewActive.value = false
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                val single = pages.singleOrNull()
+                if (single != null &&
+                    single.filter == com.dzianisv.docsapp.core.PageFilter.ORIGINAL
+                ) {
+                    val f = File(single.filePath)
+                    val target = File(pendingDir(), "scan-${UUID.randomUUID()}.jpg")
+                    withContext(Dispatchers.IO) { f.copyTo(target, overwrite = true); f.delete() }
+                    processLocalFile(target, "jpg")
+                } else {
+                    val pdfFile = File(pendingDir(), "scan-${UUID.randomUUID()}.pdf")
+                    withContext(Dispatchers.IO) { writePagesPdf(pages, pdfFile) }
+                    withContext(Dispatchers.IO) { pages.forEach { File(it.filePath).delete() } }
+                    processLocalFile(pdfFile, "pdf")
+                }
+                _message.value = "Scan ready — review the proposed name in the Inbox"
+            } catch (e: Exception) {
+                _message.value = "Scan failed: ${e.message}"
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    private fun writePagesPdf(pages: List<ScanPageState>, out: File) {
+        val pdf = android.graphics.pdf.PdfDocument()
+        try {
+            pages.forEachIndexed { index, page ->
+                var bitmap = BitmapFactory.decodeFile(page.filePath)
+                    ?: throw IllegalStateException("Cannot read page ${index + 1}")
+                val maxDim = 2400
+                if (bitmap.width > maxDim || bitmap.height > maxDim) {
+                    val scale = maxDim.toFloat() / maxOf(bitmap.width, bitmap.height)
+                    bitmap = Bitmap.createScaledBitmap(
+                        bitmap,
+                        (bitmap.width * scale).toInt().coerceAtLeast(1),
+                        (bitmap.height * scale).toInt().coerceAtLeast(1),
+                        true
+                    )
+                }
+                if (page.filter != com.dzianisv.docsapp.core.PageFilter.ORIGINAL) {
+                    bitmap = com.dzianisv.docsapp.core.PageFilters.apply(bitmap, page.filter)
+                }
+                val info = android.graphics.pdf.PdfDocument.PageInfo
+                    .Builder(bitmap.width, bitmap.height, index).create()
+                val pdfPage = pdf.startPage(info)
+                pdfPage.canvas.drawBitmap(bitmap, 0f, 0f, null)
+                pdf.finishPage(pdfPage)
+            }
+            out.outputStream().use { pdf.writeTo(it) }
+        } finally {
+            pdf.close()
+        }
+    }
+
+    /** Filtered preview bitmap for one review page (downscaled for display). */
+    suspend fun scanPagePreview(page: ScanPageState, maxDim: Int = 1100): Bitmap? =
+        withContext(Dispatchers.IO) {
+            try {
+                var bitmap = BitmapFactory.decodeFile(page.filePath) ?: return@withContext null
+                if (bitmap.width > maxDim || bitmap.height > maxDim) {
+                    val scale = maxDim.toFloat() / maxOf(bitmap.width, bitmap.height)
+                    bitmap = Bitmap.createScaledBitmap(
+                        bitmap,
+                        (bitmap.width * scale).toInt().coerceAtLeast(1),
+                        (bitmap.height * scale).toInt().coerceAtLeast(1),
+                        true
+                    )
+                }
+                com.dzianisv.docsapp.core.PageFilters.apply(bitmap, page.filter)
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+    // ---------------- Edit name (wireframe screen 9) ----------------
+
+    /** Collision check for the edit screen: library dir + index (excluding the doc itself) + SAF folder. */
+    suspend fun nameTaken(name: String, excludeId: Long): Boolean = withContext(Dispatchers.IO) {
+        val clashInIndex = (pending.value + accepted.value).any { it.id != excludeId && it.filename == name }
+        if (clashInIndex) return@withContext true
+        if (File(libraryDir(), name).exists()) {
+            // The doc's own library file is not a clash with itself.
+            val self = accepted.value.firstOrNull { it.id == excludeId }
+            if (self == null || self.filename != name) return@withContext true
+        }
+        val folder = settings.libraryFolderUri.first()
+        if (folder != null) {
+            try {
+                val dir = DocumentFile.fromTreeUri(getApplication(), Uri.parse(folder))
+                if (dir?.findFile(name) != null) {
+                    val self = accepted.value.firstOrNull { it.id == excludeId }
+                    if (self == null || self.filename != name) return@withContext true
+                }
+            } catch (e: Exception) { /* folder unreadable — index check already done */ }
+        }
+        false
+    }
+
+    /**
+     * Saves an edit-name result. Pending docs just change fields + proposed
+     * name. Accepted docs also rename the library file (local rename, or
+     * SAF renameTo with a copy+delete fallback).
+     */
+    fun applyEdit(
+        doc: DocEntity,
+        category: String,
+        isoDate: String?,
+        issuer: String?,
+        amount: String?,
+        desc: String?,
+        finalName: String
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                val updated = doc.copy(
+                    filename = finalName,
+                    category = category,
+                    isoDate = isoDate?.takeIf { it.isNotBlank() },
+                    issuer = issuer?.takeIf { it.isNotBlank() },
+                    amount = amount?.takeIf { it.isNotBlank() },
+                    desc = desc?.takeIf { it.isNotBlank() }
+                )
+                if (doc.status == DocEntity.STATUS_ACCEPTED && finalName != doc.filename) {
+                    val newUri = renameAcceptedFile(doc, finalName)
+                    dao.update(updated.copy(uriString = newUri))
+                } else {
+                    dao.update(updated)
+                }
+                _message.value = "Saved as $finalName"
+            } catch (e: Exception) {
+                _message.value = "Rename failed: ${e.message}"
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    private suspend fun renameAcceptedFile(doc: DocEntity, newName: String): String =
+        withContext(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            if (doc.uriString.startsWith("content://")) {
+                val uri = Uri.parse(doc.uriString)
+                val file = androidx.documentfile.provider.DocumentFile.fromSingleUri(ctx, uri)
+                if (file != null && file.renameTo(newName)) {
+                    return@withContext uri.toString()
+                }
+                // Fallback: create the renamed file in the library tree, copy, delete the old.
+                val folder = settings.libraryFolderUri.first()
+                    ?: throw IllegalStateException("Cannot rename in the chosen folder")
+                val dir = DocumentFile.fromTreeUri(ctx, Uri.parse(folder))
+                    ?: throw IllegalStateException("Folder not available")
+                val ext = newName.substringAfterLast('.', "pdf")
+                val target = dir.createFile(mimeForExt(ext), newName)
+                    ?: throw IllegalStateException("Cannot create renamed file")
+                ctx.contentResolver.openInputStream(uri)?.use { input ->
+                    ctx.contentResolver.openOutputStream(target.uri)?.use { input.copyTo(it) }
+                        ?: throw IllegalStateException("Cannot write renamed file")
+                } ?: throw IllegalStateException("Cannot read document")
+                try { file?.delete() } catch (e: Exception) { /* old copy may linger on odd providers */ }
+                target.uri.toString()
+            } else {
+                val source = File(doc.uriString)
+                val target = File(source.parentFile ?: libraryDir(), newName)
+                if (target.exists() && target.absolutePath != source.absolutePath) {
+                    throw IllegalStateException("$newName already exists")
+                }
+                if (!source.renameTo(target)) {
+                    source.copyTo(target, overwrite = true)
+                    source.delete()
+                }
+                target.absolutePath
+            }
+        }
 
     // ---------------- Signing ----------------
 
@@ -405,6 +745,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else if (File(path).exists()) {
                 BitmapFactory.decodeFile(path)
             } else null
+        } catch (e: Exception) { null }
+    }
+
+    /** Page count for the doc view strip: images = 1, PDFs = real count (0 when unreadable). */
+    suspend fun pageCount(doc: DocEntity): Int = withContext(Dispatchers.IO) {
+        val path = doc.localPath ?: doc.uriString
+        try {
+            if (path.endsWith(".pdf", true) && File(path).exists()) {
+                android.os.ParcelFileDescriptor.open(
+                    File(path), android.os.ParcelFileDescriptor.MODE_READ_ONLY
+                ).use { pfd ->
+                    android.graphics.pdf.PdfRenderer(pfd).use { it.pageCount }
+                }
+            } else {
+                1
+            }
+        } catch (e: Exception) {
+            1
+        }
+    }
+
+    /** One page for the doc view: PDF page [index], or the image itself for index 0. */
+    suspend fun loadPageAt(doc: DocEntity, index: Int): Bitmap? = withContext(Dispatchers.IO) {
+        val path = doc.localPath ?: doc.uriString
+        try {
+            if (path.endsWith(".pdf", true)) {
+                pdfPageAt(path, index, 1400)
+            } else if (index == 0 && File(path).exists()) {
+                BitmapFactory.decodeFile(path)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun pdfPageAt(path: String, index: Int, maxWidth: Int): Bitmap? {
+        val file = File(path)
+        if (!file.exists()) return null
+        return try {
+            android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                android.graphics.pdf.PdfRenderer(pfd).use { renderer ->
+                    if (renderer.pageCount == 0 || index >= renderer.pageCount) return null
+                    renderer.openPage(index).use { page ->
+                        val scale = (maxWidth.toFloat() / page.width).coerceAtMost(1f)
+                        val w = (page.width * scale).toInt().coerceAtLeast(1)
+                        val h = (page.height * scale).toInt().coerceAtLeast(1)
+                        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        bitmap.eraseColor(android.graphics.Color.WHITE)
+                        page.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bitmap
+                    }
+                }
+            }
         } catch (e: Exception) { null }
     }
 

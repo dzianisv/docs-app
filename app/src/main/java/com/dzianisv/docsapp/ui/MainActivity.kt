@@ -82,6 +82,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.dzianisv.docsapp.core.Categories
+import com.dzianisv.docsapp.core.FilenameBuilder
+import com.dzianisv.docsapp.core.PageFilter
 import com.dzianisv.docsapp.data.DocEntity
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
@@ -142,6 +144,19 @@ fun DocsAppApp(vm: AppViewModel) {
         var signTarget by remember { mutableStateOf<DocEntity?>(null) }
         var showPad by remember { mutableStateOf(false) }
         var signatureVersion by remember { mutableStateOf(0) }
+        var editTarget by remember { mutableStateOf<DocEntity?>(null) }
+        var viewDoc by remember { mutableStateOf<DocEntity?>(null) }
+        var textDoc by remember { mutableStateOf<DocEntity?>(null) }
+        val reviewActive by vm.reviewActive.collectAsState()
+        val acceptedDocs by vm.accepted.collectAsState()
+        val pendingDocs by vm.pending.collectAsState()
+        // Overlay screens hold a DocEntity snapshot; always resolve it against
+        // the live index by id so a rename (name + file path) is reflected
+        // when the user comes back from the edit screen.
+        fun live(doc: DocEntity): DocEntity =
+            acceptedDocs.firstOrNull { it.id == doc.id }
+                ?: pendingDocs.firstOrNull { it.id == doc.id }
+                ?: doc
         if (showPad) {
             SignaturePadScreen(vm) {
                 showPad = false
@@ -149,7 +164,8 @@ fun DocsAppApp(vm: AppViewModel) {
             }
             return@MaterialTheme
         }
-        signTarget?.let { doc ->
+        signTarget?.let { target ->
+            val doc = live(target)
             SignScreen(
                 vm = vm,
                 doc = doc,
@@ -157,6 +173,33 @@ fun DocsAppApp(vm: AppViewModel) {
                 onNeedSignature = { showPad = true },
                 onBack = { signTarget = null }
             )
+            return@MaterialTheme
+        }
+        editTarget?.let { target ->
+            val doc = live(target)
+            EditNameScreen(vm = vm, doc = doc, onBack = { editTarget = null })
+            return@MaterialTheme
+        }
+        textDoc?.let { target ->
+            val doc = live(target)
+            DocTextScreen(doc = doc, onBack = { textDoc = null })
+            return@MaterialTheme
+        }
+        viewDoc?.let { target ->
+            val doc = live(target)
+            DocViewScreen(
+                vm = vm,
+                doc = doc,
+                onBack = { viewDoc = null },
+                onSign = { signTarget = doc },
+                onEdit = { editTarget = doc },
+                onShowText = { textDoc = doc },
+                onDeleted = { viewDoc = null }
+            )
+            return@MaterialTheme
+        }
+        if (reviewActive) {
+            ScanReviewScreen(vm = vm, onDone = { tab = 1 })
             return@MaterialTheme
         }
         Scaffold(
@@ -192,9 +235,14 @@ fun DocsAppApp(vm: AppViewModel) {
             Column(Modifier.fillMaxSize().padding(padding)) {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 when (tab) {
-                    0 -> HomeScreen(vm, goInbox = { tab = 1 })
-                    1 -> InboxScreen(vm, onSign = { signTarget = it })
-                    2 -> ExplorerScreen(vm, onSign = { signTarget = it })
+                    0 -> HomeScreen(vm, goInbox = { tab = 1 }, onViewDoc = { viewDoc = it })
+                    1 -> InboxScreen(vm, onSign = { signTarget = it }, onEdit = { editTarget = it })
+                    2 -> ExplorerScreen(
+                        vm,
+                        onSign = { signTarget = it },
+                        onViewDoc = { viewDoc = it },
+                        onEdit = { editTarget = it }
+                    )
                     else -> SettingsScreen(vm, onDrawSignature = { showPad = true }, signatureVersion = signatureVersion)
                 }
             }
@@ -203,7 +251,7 @@ fun DocsAppApp(vm: AppViewModel) {
 }
 
 @Composable
-fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit) {
+fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntity) -> Unit) {
     val pending by vm.pending.collectAsState()
     val context = LocalContext.current
 
@@ -212,12 +260,13 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit) {
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
-            val uris = mutableListOf<Uri>()
-            scanResult?.pdf?.uri?.let { uris += it }
-            if (uris.isEmpty()) {
-                scanResult?.pages?.forEach { page -> uris += page.imageUri }
+            val pageUris = scanResult?.pages?.map { it.imageUri } ?: emptyList()
+            if (pageUris.isNotEmpty()) {
+                // Wireframe screen 8: pages go to the review screen first.
+                vm.beginScanReview(pageUris)
+            } else {
+                scanResult?.pdf?.uri?.let { vm.ingestUris(listOf(it)) }
             }
-            vm.ingestUris(uris)
         }
     }
 
@@ -285,19 +334,30 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit) {
                 }
             }
         }
+        // Batch state (wireframe screen 11): one tap accepts every
+        // proposal that is at least 95% confident.
+        val highConfidence = pending.filter { it.confidence >= 0.95 }
+        if (highConfidence.isNotEmpty()) {
+            item {
+                Button(
+                    onClick = { vm.acceptAllHighConfidence() },
+                    modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("accept_all")
+                ) { Text("Accept all 95%+ (${highConfidence.size})") }
+            }
+        }
         if (pending.isEmpty()) {
             item {
                 ListItem(headlineContent = { Text("Inbox is empty") })
             }
         }
         items(pending, key = { it.id }) { doc ->
-            PendingItem(doc, vm, onSign)
+            PendingItem(doc, vm, onSign, onEdit)
         }
     }
 }
 
 @Composable
-fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit) {
+fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntity) -> Unit) {
     val thumbnail by produceState<Bitmap?>(initialValue = null, doc.id) {
         value = withContext(Dispatchers.IO) { AppViewModel.loadThumbnail(doc) }
     }
@@ -344,10 +404,16 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit) {
                 ) { Text("Name manually") }
             }
         }
-        TextButton(
-            onClick = { onSign(doc) },
-            modifier = Modifier.padding(start = 16.dp).testTag("sign_${doc.id}")
-        ) { Text("Sign") }
+        androidx.compose.foundation.layout.Row {
+            TextButton(
+                onClick = { onSign(doc) },
+                modifier = Modifier.padding(start = 16.dp).testTag("sign_${doc.id}")
+            ) { Text("Sign") }
+            TextButton(
+                onClick = { onEdit(doc) },
+                modifier = Modifier.testTag("edit_name_${doc.id}")
+            ) { Text("Edit name") }
+        }
         LazyRow(Modifier.padding(horizontal = 16.dp)) {
             items(Categories.ALL) { category ->
                 FilterChip(
@@ -362,17 +428,36 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit) {
 }
 
 @Composable
-fun ExplorerScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit) {
+fun ExplorerScreen(
+    vm: AppViewModel,
+    onSign: (DocEntity) -> Unit,
+    onViewDoc: (DocEntity) -> Unit,
+    onEdit: (DocEntity) -> Unit
+) {
     val accepted by vm.accepted.collectAsState()
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<String?>(null) }
+    var year by remember { mutableStateOf<String?>(null) }
+    var amountSort by remember { mutableStateOf(false) }
+    val years = remember(accepted) {
+        accepted.mapNotNull { it.isoDate?.take(4) }.distinct().sortedDescending()
+    }
+    val searching = query.isNotBlank()
     val filtered = accepted.filter { doc ->
         (category == null || doc.category == category) &&
-            (query.isBlank() ||
-                doc.filename.contains(query, true) ||
-                doc.ocrText.contains(query, true) ||
-                (doc.issuer?.contains(query, true) == true))
+            (year == null || doc.isoDate?.startsWith(year) == true) &&
+            (!searching || com.dzianisv.docsapp.core.Snippet.matchesAll(
+                query, doc.filename, doc.ocrText, doc.issuer, doc.category, doc.isoDate, doc.amount
+            ))
+    }.let { list ->
+        if (amountSort) {
+            list.sortedByDescending {
+                it.amount?.replace(Regex("[^0-9.]"), "")?.toDoubleOrNull() ?: -1.0
+            }
+        } else {
+            list
+        }
     }
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -392,17 +477,75 @@ fun ExplorerScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit) {
                 )
             }
         }
+        LazyRow(Modifier.padding(horizontal = 16.dp)) {
+            items(years) { y ->
+                FilterChip(
+                    selected = year == y,
+                    onClick = { year = if (year == y) null else y },
+                    label = { Text(y) },
+                    modifier = Modifier.padding(end = 4.dp).testTag("year_$y")
+                )
+            }
+            item {
+                FilterChip(
+                    selected = amountSort,
+                    onClick = { amountSort = !amountSort },
+                    label = { Text("Amount") },
+                    modifier = Modifier.padding(end = 4.dp).testTag("sort_amount")
+                )
+            }
+        }
         LazyColumn(Modifier.fillMaxSize()) {
+            if (searching) {
+                item {
+                    // Wireframe screen 10: the count line says what was searched.
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                "${filtered.size} results · searched OCR text + fields of ${accepted.size} docs",
+                                modifier = Modifier.testTag("search_count")
+                            )
+                        }
+                    )
+                }
+            }
             if (filtered.isEmpty()) {
-                item { ListItem(headlineContent = { Text("No documents yet") }) }
+                item {
+                    if (searching) {
+                        // No-match state (wireframe screen 10).
+                        ListItem(
+                            headlineContent = { Text("Nothing found for '$query'") },
+                            supportingContent = { Text("Try fewer words, or Rescan.") },
+                            modifier = Modifier.testTag("search_empty")
+                        )
+                        OutlinedButton(
+                            onClick = { vm.discoverNew() },
+                            modifier = Modifier.padding(horizontal = 16.dp).testTag("search_rescan")
+                        ) { Text("Rescan") }
+                    } else {
+                        ListItem(headlineContent = { Text("No documents yet") })
+                    }
+                }
             }
             items(filtered, key = { it.id }) { doc ->
+                val snippet = if (searching) {
+                    com.dzianisv.docsapp.core.Snippet.around(doc.ocrText, query)
+                } else {
+                    null
+                }
                 ListItem(
                     headlineContent = { Text(doc.filename, modifier = Modifier.testTag("explorer_name_${doc.id}")) },
                     supportingContent = {
-                        Text(listOfNotNull(doc.isoDate, doc.issuer, doc.amount?.let { "$$it" }).joinToString(" · "))
+                        Column {
+                            Text(listOfNotNull(doc.isoDate, doc.issuer, doc.amount?.let { "$$it" }).joinToString(" · "))
+                            if (snippet != null) {
+                                Text(snippet, modifier = Modifier.testTag("snippet_${doc.id}"))
+                            }
+                        }
                     },
-                    modifier = Modifier.testTag("explorer_item_${doc.id}")
+                    modifier = Modifier
+                        .clickable { onViewDoc(doc) }
+                        .testTag("explorer_item_${doc.id}")
                 )
                 androidx.compose.foundation.layout.Row {
                     TextButton(
@@ -413,6 +556,10 @@ fun ExplorerScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit) {
                         onClick = { onSign(doc) },
                         modifier = Modifier.testTag("sign_explorer_${doc.id}")
                     ) { Text("Sign") }
+                    TextButton(
+                        onClick = { onEdit(doc) },
+                        modifier = Modifier.testTag("rename_explorer_${doc.id}")
+                    ) { Text("Rename") }
                     var confirmDelete by remember { mutableStateOf(false) }
                     TextButton(
                         onClick = { confirmDelete = true },
@@ -694,7 +841,7 @@ fun OnboardingScreen(vm: AppViewModel) {
  * import step. Tapping a "New" card sends it to the rename flow.
  */
 @Composable
-fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit) {
+fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> Unit) {
     val gridItemsList by vm.gridItems.collectAsState()
     val folder by vm.folderUri.collectAsState()
     val context = LocalContext.current
@@ -718,13 +865,12 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit) {
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
-            val uris = mutableListOf<Uri>()
-            scanResult?.pdf?.uri?.let { uris += it }
-            if (uris.isEmpty()) {
-                scanResult?.pages?.forEach { page -> uris += page.imageUri }
-            }
-            if (uris.isNotEmpty()) {
-                vm.ingestUris(uris)
+            val pageUris = scanResult?.pages?.map { it.imageUri } ?: emptyList()
+            if (pageUris.isNotEmpty()) {
+                // Wireframe screen 8: pages go to the review screen first.
+                vm.beginScanReview(pageUris)
+            } else if (scanResult?.pdf?.uri != null) {
+                vm.ingestUris(listOf(scanResult.pdf.uri))
                 goInbox()
             }
         }
@@ -768,7 +914,7 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit) {
     fun openItem(item: GridItem) {
         val doc = item.doc
         when {
-            doc != null && doc.status == DocEntity.STATUS_ACCEPTED -> openDoc(context, doc)
+            doc != null && doc.status == DocEntity.STATUS_ACCEPTED -> onViewDoc(doc)
             doc != null -> goInbox()
             item.found != null -> {
                 vm.ingestFound(item.found)
@@ -1157,6 +1303,459 @@ fun SignScreen(
                     modifier = Modifier.fillMaxWidth().testTag("apply_signature")
                 ) { Text("Apply signature") }
             }
+        }
+    }
+}
+
+// ---------------- Scan review (wireframe screen 8) ----------------
+
+private fun startScanner(context: android.content.Context, launch: (IntentSenderRequest) -> Unit) {
+    val options = GmsDocumentScannerOptions.Builder()
+        .setGalleryImportAllowed(true)
+        .setPageLimit(20)
+        .setResultFormats(
+            GmsDocumentScannerOptions.RESULT_FORMAT_PDF,
+            GmsDocumentScannerOptions.RESULT_FORMAT_JPEG
+        )
+        .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+        .build()
+    val activity = context as Activity
+    GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
+        .addOnSuccessListener { intentSender -> launch(IntentSenderRequest.Builder(intentSender).build()) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ScanReviewScreen(vm: AppViewModel, onDone: () -> Unit) {
+    val scanPages by vm.scanPages.collectAsState()
+    val context = LocalContext.current
+    var selectedId by remember { mutableStateOf<String?>(null) }
+    val pages = scanPages ?: emptyList()
+    val selected = pages.firstOrNull { it.id == selectedId } ?: pages.firstOrNull()
+    val selectedIndex = if (selected != null) pages.indexOf(selected) else -1
+
+    val retakeLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && selected != null) {
+            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
+            val uris = scanResult?.pages?.map { it.imageUri } ?: emptyList()
+            if (uris.isNotEmpty()) vm.replaceScanPage(selected.id, uris)
+        }
+    }
+    val addLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
+            val uris = scanResult?.pages?.map { it.imageUri } ?: emptyList()
+            if (uris.isNotEmpty()) vm.appendScanPages(uris)
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Review scan") },
+                navigationIcon = {
+                    TextButton(onClick = { vm.cancelScanReview() }) { Text("Back") }
+                },
+                actions = { Text("${pages.size} pages", Modifier.padding(end = 16.dp)) }
+            )
+        }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).padding(16.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            if (selected == null) {
+                Text("No pages in this scan.")
+                return@Column
+            }
+            val preview by produceState<Bitmap?>(initialValue = null, selected.id, selected.filter, selected.filePath) {
+                value = vm.scanPagePreview(selected)
+            }
+            val bmp = preview
+            if (bmp != null) {
+                Image(
+                    bmp.asImageBitmap(), contentDescription = "Scanned page",
+                    modifier = Modifier.fillMaxWidth().height(340.dp).testTag("review_preview"),
+                    contentScale = ContentScale.Fit
+                )
+            } else {
+                Text("Loading page…")
+            }
+            Text(
+                "Page ${selectedIndex + 1} of ${pages.size} · auto-cropped by ML Kit",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(vertical = 8.dp).testTag("review_page_label")
+            )
+            LazyRow {
+                items(pages, key = { it.id }) { page ->
+                    val thumb by produceState<Bitmap?>(initialValue = null, page.id, page.filter, page.filePath) {
+                        value = vm.scanPagePreview(page, maxDim = 300)
+                    }
+                    Card(
+                        onClick = { selectedId = page.id },
+                        modifier = Modifier.padding(end = 8.dp).testTag("review_thumb_${pages.indexOf(page)}")
+                    ) {
+                        Column(Modifier.padding(6.dp)) {
+                            thumb?.let {
+                                Image(
+                                    it.asImageBitmap(), contentDescription = "Page ${pages.indexOf(page) + 1}",
+                                    modifier = Modifier.width(52.dp).height(64.dp),
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
+                            Text(
+                                "${pages.indexOf(page) + 1}",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                "Filter (this page)",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+            )
+            LazyRow {
+                items(PageFilter.values().toList()) { filter ->
+                    FilterChip(
+                        selected = selected.filter == filter,
+                        onClick = { vm.setScanPageFilter(selected.id, filter) },
+                        label = {
+                            Text(
+                                when (filter) {
+                                    PageFilter.ORIGINAL -> "Original"
+                                    PageFilter.GRAYSCALE -> "Grayscale"
+                                    PageFilter.BW -> "B&W"
+                                }
+                            )
+                        },
+                        modifier = Modifier.padding(end = 4.dp)
+                            .testTag("filter_" + filter.name.lowercase())
+                    )
+                }
+            }
+            androidx.compose.foundation.layout.Row(Modifier.padding(top = 8.dp)) {
+                OutlinedButton(
+                    onClick = { startScanner(context) { req -> retakeLauncher.launch(req) } },
+                    modifier = Modifier.testTag("review_retake")
+                ) { Text("Retake") }
+                OutlinedButton(
+                    onClick = { startScanner(context) { req -> addLauncher.launch(req) } },
+                    modifier = Modifier.padding(start = 8.dp).testTag("review_add")
+                ) { Text("Add page") }
+                OutlinedButton(
+                    onClick = { vm.deleteScanPage(selected.id) },
+                    modifier = Modifier.padding(start = 8.dp).testTag("review_delete")
+                ) { Text("Delete page") }
+            }
+            androidx.compose.foundation.layout.Row(Modifier.padding(top = 4.dp)) {
+                TextButton(
+                    onClick = { vm.moveScanPage(selected.id, -1) },
+                    modifier = Modifier.testTag("review_move_left")
+                ) { Text("Move left") }
+                TextButton(
+                    onClick = { vm.moveScanPage(selected.id, 1) },
+                    modifier = Modifier.testTag("review_move_right")
+                ) { Text("Move right") }
+            }
+            Button(
+                onClick = {
+                    vm.finishScanReview()
+                    onDone()
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("review_done")
+            ) { Text("Done — name it") }
+        }
+    }
+}
+
+// ---------------- Edit name (wireframe screen 9) ----------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditNameScreen(vm: AppViewModel, doc: DocEntity, onBack: () -> Unit) {
+    var category by remember(doc.id) { mutableStateOf(doc.category) }
+    var date by remember(doc.id) { mutableStateOf(doc.isoDate ?: "") }
+    var issuer by remember(doc.id) { mutableStateOf(doc.issuer ?: "") }
+    var amount by remember(doc.id) { mutableStateOf(doc.amount ?: "") }
+    var about by remember(doc.id) { mutableStateOf(doc.desc ?: "") }
+    val ext = doc.filename.substringAfterLast('.', "pdf")
+    var manualName by remember(doc.id) { mutableStateOf<String?>(null) }
+    val built = remember(category, date, issuer, amount, about, ext, doc.sha256) {
+        FilenameBuilder.build(
+            category,
+            date.ifBlank { null },
+            issuer.ifBlank { null },
+            amount.ifBlank { null },
+            about.ifBlank { null },
+            ext,
+            seed = doc.sha256
+        )
+    }
+    val name = manualName ?: built
+    val error = FilenameBuilder.validate(name)
+    var taken by remember(doc.id) { mutableStateOf(false) }
+    LaunchedEffect(name) { taken = vm.nameTaken(name, doc.id) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Edit name") },
+                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } }
+            )
+        }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).padding(16.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Text("File name", style = MaterialTheme.typography.labelLarge)
+            OutlinedTextField(
+                value = name,
+                onValueChange = { manualName = it },
+                modifier = Modifier.fillMaxWidth().testTag("edit_filename"),
+                singleLine = false
+            )
+            Text(
+                when {
+                    error != null -> "${name.length} / 80 characters · $error"
+                    taken -> "${name.length} / 80 characters · a file with this name already exists"
+                    else -> "${name.length} / 80 characters · valid name · no file with this name yet"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(vertical = 8.dp).testTag("edit_validity")
+            )
+            Text("Category", style = MaterialTheme.typography.labelLarge)
+            LazyRow(Modifier.padding(vertical = 4.dp)) {
+                items(Categories.ALL) { cat ->
+                    FilterChip(
+                        selected = category == cat,
+                        onClick = { category = cat; manualName = null },
+                        label = { Text(cat) },
+                        modifier = Modifier.padding(end = 4.dp).testTag("edit_category_$cat")
+                    )
+                }
+            }
+            Text("Fields", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+            OutlinedTextField(
+                value = date,
+                onValueChange = { date = it; manualName = null },
+                label = { Text("Date (YYYY-MM-DD)") },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("edit_date"),
+                singleLine = true
+            )
+            OutlinedTextField(
+                value = issuer,
+                onValueChange = { issuer = it; manualName = null },
+                label = { Text("Issuer") },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("edit_issuer"),
+                singleLine = true
+            )
+            OutlinedTextField(
+                value = amount,
+                onValueChange = { amount = it; manualName = null },
+                label = { Text("Amount") },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("edit_amount"),
+                singleLine = true
+            )
+            OutlinedTextField(
+                value = about,
+                onValueChange = { about = it; manualName = null },
+                label = { Text("About") },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("edit_about"),
+                singleLine = true
+            )
+            Button(
+                onClick = {
+                    vm.applyEdit(doc, category, date, issuer, amount, about, name)
+                    onBack()
+                },
+                enabled = error == null && !taken,
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp).testTag("edit_save")
+            ) { Text("Save") }
+        }
+    }
+}
+
+// ---------------- Document view (wireframe screen 4) ----------------
+
+private fun shareDoc(context: android.content.Context, doc: DocEntity) {
+    try {
+        val uri: Uri
+        val mime: String
+        if (doc.uriString.startsWith("content://")) {
+            uri = Uri.parse(doc.uriString)
+            mime = context.contentResolver.getType(uri) ?: "*/*"
+        } else {
+            val file = File(doc.uriString)
+            uri = FileProvider.getUriForFile(context, "com.dzianisv.docsapp.fileprovider", file)
+            mime = when (file.extension.lowercase()) {
+                "pdf" -> "application/pdf"
+                "png" -> "image/png"
+                "jpg", "jpeg" -> "image/jpeg"
+                else -> "*/*"
+            }
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share document"))
+    } catch (e: Exception) {
+        // No app to share to — nothing else to do.
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DocViewScreen(
+    vm: AppViewModel,
+    doc: DocEntity,
+    onBack: () -> Unit,
+    onSign: () -> Unit,
+    onEdit: () -> Unit,
+    onShowText: () -> Unit,
+    onDeleted: () -> Unit
+) {
+    val context = LocalContext.current
+    var pageCount by remember(doc.id) { mutableStateOf(1) }
+    var pageIndex by remember(doc.id) { mutableStateOf(0) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    LaunchedEffect(doc.id) { pageCount = vm.pageCount(doc).coerceAtLeast(1) }
+    val pageBitmap by produceState<Bitmap?>(initialValue = null, doc.id, pageIndex) {
+        value = vm.loadPageAt(doc, pageIndex)
+            ?: withContext(Dispatchers.IO) {
+                AppViewModel.loadAnyThumbnail(context, doc.uriString, doc.filename.endsWith(".pdf", true))
+            }
+    }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(doc.filename, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } }
+            )
+        }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).padding(16.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            val bmp = pageBitmap
+            if (bmp != null) {
+                Image(
+                    bmp.asImageBitmap(), contentDescription = "Document page",
+                    modifier = Modifier.fillMaxWidth().height(380.dp).testTag("doc_preview"),
+                    contentScale = ContentScale.Fit
+                )
+            } else {
+                Text("Preview unavailable for this file.")
+            }
+            if (pageCount > 1) {
+                Text(
+                    "Page ${pageIndex + 1} of $pageCount",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 8.dp).testTag("page_indicator")
+                )
+                LazyRow(Modifier.padding(top = 4.dp)) {
+                    items(pageCount) { index ->
+                        val thumb by produceState<Bitmap?>(initialValue = null, doc.id, index) {
+                            value = vm.loadPageAt(doc, index)
+                        }
+                        Card(
+                            onClick = { pageIndex = index },
+                            modifier = Modifier.padding(end = 8.dp).testTag("page_thumb_$index")
+                        ) {
+                            thumb?.let {
+                                Image(
+                                    it.asImageBitmap(), contentDescription = "Page ${index + 1}",
+                                    modifier = Modifier.width(52.dp).height(64.dp),
+                                    contentScale = ContentScale.Crop
+                                )
+                            } ?: Text("${index + 1}", Modifier.padding(12.dp))
+                        }
+                    }
+                }
+            }
+            ListItem(
+                headlineContent = { Text("Category ${doc.category} · Date ${doc.isoDate ?: "—"}") },
+                supportingContent = {
+                    Text(
+                        "Issuer ${doc.issuer ?: "—"} · Amount ${doc.amount?.let { "$$it" } ?: "—"}" +
+                            (if (doc.signed) " · Signed" else "") +
+                            "\nStored: ${doc.uriString}"
+                    )
+                }
+            )
+            androidx.compose.foundation.layout.Row {
+                Button(onClick = onSign, modifier = Modifier.testTag("view_sign")) { Text("Sign") }
+                OutlinedButton(
+                    onClick = { shareDoc(context, doc) },
+                    modifier = Modifier.padding(start = 8.dp).testTag("view_share")
+                ) { Text("Share") }
+                OutlinedButton(
+                    onClick = { openDoc(context, doc) },
+                    modifier = Modifier.padding(start = 8.dp).testTag("view_open")
+                ) { Text("Open") }
+            }
+            androidx.compose.foundation.layout.Row(Modifier.padding(top = 8.dp)) {
+                OutlinedButton(onClick = onEdit, modifier = Modifier.testTag("view_rename")) { Text("Rename") }
+                OutlinedButton(
+                    onClick = onShowText,
+                    modifier = Modifier.padding(start = 8.dp).testTag("view_text")
+                ) { Text("View text") }
+                TextButton(
+                    onClick = { confirmDelete = true },
+                    modifier = Modifier.testTag("view_delete")
+                ) { Text("Delete") }
+            }
+            if (confirmDelete) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { confirmDelete = false },
+                    title = { Text("Delete document?") },
+                    text = { Text("Delete ${doc.filename} from the library and the index? This cannot be undone.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmDelete = false
+                            vm.deleteAccepted(doc)
+                            onDeleted()
+                        }) { Text("Delete") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
+                    }
+                )
+            }
+        }
+    }
+}
+
+// ---------------- OCR text view ----------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DocTextScreen(doc: DocEntity, onBack: () -> Unit) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Document text") },
+                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } }
+            )
+        }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).padding(16.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Text(
+                doc.ocrText.ifBlank { "No text was extracted from this document." },
+                modifier = Modifier.testTag("ocr_text")
+            )
         }
     }
 }

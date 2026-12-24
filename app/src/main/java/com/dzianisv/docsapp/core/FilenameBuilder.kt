@@ -94,6 +94,27 @@ object FilenameBuilder {
         return candidate
     }
 
+    /**
+     * Live validity check for the edit-name screen (wireframe screen 9).
+     * Returns a human-readable problem, or null when [name] is a legal
+     * DocsApp filename: non-empty, within the cap, slug characters plus
+     * one dot before a short alphanumeric extension, no leading dot.
+     */
+    fun validate(name: String): String? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return "Name is empty"
+        if (trimmed.length > MAX_LENGTH) return "Name is ${trimmed.length} characters — max is $MAX_LENGTH"
+        if (trimmed.startsWith(".")) return "Name must not start with a dot"
+        if (trimmed.contains('/') || trimmed.contains('\\')) return "Name must not contain slashes"
+        if (!trimmed.matches(Regex("[A-Za-z0-9._-]+"))) return "Only letters, digits, dot, dash and underscore"
+        val dot = trimmed.lastIndexOf('.')
+        if (dot <= 0 || dot == trimmed.length - 1) return "Name needs a file extension, e.g. .pdf"
+        val ext = trimmed.substring(dot + 1)
+        if (!ext.matches(Regex("[A-Za-z0-9]{2,5}"))) return "Extension must be 2–5 letters or digits"
+        if (trimmed.contains("..")) return "Name must not contain \"..\""
+        return null
+    }
+
     fun sha256Hex(text: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
