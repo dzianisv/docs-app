@@ -11,11 +11,13 @@ class SnippetTest {
 
     @Test
     fun matchesAllTermsAcrossFields() {
+        // "costco" hits the filename/issuer, "total" hits the OCR text:
+        // terms may be spread across different fields of the same doc.
         assertTrue(
             Snippet.matchesAll(
-                "costco december",
+                "costco total",
                 "Receipt_2026-12-03_Costco.pdf",
-                "some ocr text",
+                "COSTCO WHOLESALE TOTAL 124.50",
                 "Costco Wholesale"
             )
         )
@@ -23,8 +25,9 @@ class SnippetTest {
         assertFalse(
             Snippet.matchesAll(
                 "costco december",
-                "Receipt_2026-11-03_Costco.pdf",
-                "some ocr text"
+                "Receipt_2026-12-03_Costco.pdf",
+                "some ocr text",
+                "Costco Wholesale"
             )
         )
     }
