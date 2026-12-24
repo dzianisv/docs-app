@@ -203,6 +203,24 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit) {
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris -> vm.ingestUris(uris) }
 
+    val discoveryDone by vm.discoveryDone.collectAsState()
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { vm.discoverNew() }
+    fun requestDiscovery() {
+        val permission = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            android.Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            android.Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, permission) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) vm.discoverNew() else permissionLauncher.launch(permission)
+    }
+    LaunchedEffect(discoveryDone) {
+        if (!discoveryDone) requestDiscovery()
+    }
+
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             ListItem(
@@ -210,6 +228,7 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit) {
                 supportingContent = { Text("It gets a readable name and is indexed for search.") }
             )
             Column(Modifier.padding(horizontal = 16.dp)) {
+                Text("Filters (B&W, grayscale) and cleanup are available inside the scanner screen.")
                 Button(
                     onClick = {
                         val options = GmsDocumentScannerOptions.Builder()
@@ -238,6 +257,13 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit) {
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Text("  Import file")
+                }
+                OutlinedButton(
+                    onClick = { requestDiscovery() },
+                    modifier = Modifier.fillMaxWidth().testTag("rescan_button")
+                ) {
+                    Icon(Icons.Filled.Search, contentDescription = null)
+                    Text("  Rescan phone for documents")
                 }
                 OutlinedButton(
                     onClick = { vm.ingestSampleReceipt() },
@@ -358,6 +384,24 @@ fun ExplorerScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit) {
                         onClick = { onSign(doc) },
                         modifier = Modifier.testTag("sign_explorer_${doc.id}")
                     ) { Text("Sign") }
+                    var confirmDelete by remember { mutableStateOf(false) }
+                    TextButton(
+                        onClick = { confirmDelete = true },
+                        modifier = Modifier.testTag("delete_explorer_${doc.id}")
+                    ) { Text("Delete") }
+                    if (confirmDelete) {
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { confirmDelete = false },
+                            title = { Text("Delete document?") },
+                            text = { Text("${doc.filename} will be removed from the index and the library copy deleted. This cannot be undone.") },
+                            confirmButton = {
+                                TextButton(onClick = { confirmDelete = false; vm.deleteAccepted(doc) }) { Text("Delete") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -429,6 +473,13 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
                 onClick = onDrawSignature,
                 modifier = Modifier.fillMaxWidth().testTag("draw_signature_button")
             ) { Text(if (signature == null) "Draw signature" else "Replace signature") }
+            val sigGalleryLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri -> if (uri != null) vm.saveSignatureFromGallery(uri) }
+            OutlinedButton(
+                onClick = { sigGalleryLauncher.launch(arrayOf("image/*")) },
+                modifier = Modifier.fillMaxWidth().testTag("pick_signature_button")
+            ) { Text("Pick signature image") }
         }
         item {
             ListItem(
@@ -515,6 +566,18 @@ fun SignaturePadScreen(vm: AppViewModel, onDone: () -> Unit) {
                     }
                 }
             }
+            val galleryLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    vm.saveSignatureFromGallery(uri)
+                    onDone()
+                }
+            }
+            OutlinedButton(
+                onClick = { galleryLauncher.launch(arrayOf("image/*")) },
+                modifier = Modifier.fillMaxWidth().testTag("signature_gallery")
+            ) { Text("Pick signature from gallery") }
             androidx.compose.foundation.layout.Row {
                 OutlinedButton(onClick = { strokes.clear(); current = emptyList() }, modifier = Modifier.testTag("signature_clear")) { Text("Clear") }
                 TextButton(onClick = onDone) { Text("Cancel") }

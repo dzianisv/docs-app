@@ -415,6 +415,102 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return name to target.absolutePath
     }
 
+
+    // ---------------- Discovery ----------------
+
+    val discoveryDone: StateFlow<Boolean> =
+        settings.discoveryDone.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** Finds existing documents via MediaStore and feeds new ones into the inbox pipeline. */
+    fun discoverNew() {
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                val ctx = getApplication<Application>()
+                val found = withContext(Dispatchers.IO) { com.dzianisv.docsapp.core.Discovery.findDocuments(ctx) }
+                val seen = settings.discoverySeen.first()
+                val fresh = found.filter { it.uri.toString() !in seen }.take(30)
+                settings.addDiscoverySeen(found.map { it.uri.toString() })
+                if (fresh.isEmpty()) {
+                    _message.value = "No new documents found on this phone"
+                } else {
+                    _message.value = "Found ${fresh.size} document(s) — processing"
+                    for (item in fresh) {
+                        try { ingestOne(item.uri) } catch (e: Exception) { /* skip unreadable */ }
+                    }
+                }
+            } catch (e: Exception) {
+                _message.value = "Discovery failed: ${e.message}"
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    // ---------------- Delete (Explorer) ----------------
+
+    /** Removes the doc from the index AND deletes the library copy. */
+    fun deleteAccepted(doc: DocEntity) {
+        viewModelScope.launch {
+            try {
+                val ctx = getApplication<Application>()
+                withContext(Dispatchers.IO) {
+                    if (doc.uriString.startsWith("content://")) {
+                        try { ctx.contentResolver.delete(Uri.parse(doc.uriString), null, null) } catch (e: Exception) { /* already gone */ }
+                    } else {
+                        File(doc.uriString).delete()
+                    }
+                }
+                dao.delete(doc.id)
+                _message.value = "Deleted ${doc.filename}"
+            } catch (e: Exception) {
+                _message.value = "Delete failed: ${e.message}"
+            }
+        }
+    }
+
+    // ---------------- Signature from gallery ----------------
+
+    /** Imports a signature image/photo: near-white becomes transparent, then it is stored like a drawn signature. */
+    fun saveSignatureFromGallery(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val ctx = getApplication<Application>()
+                val bitmap = withContext(Dispatchers.IO) {
+                    ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                } ?: throw IllegalStateException("Cannot read image")
+                val processed = withContext(Dispatchers.IO) { makeTransparent(bitmap) }
+                SignatureStore.save(ctx, processed)
+                _message.value = "Signature saved from image"
+            } catch (e: Exception) {
+                _message.value = "Signature import failed: ${e.message}"
+            }
+        }
+    }
+
+    private fun makeTransparent(source: Bitmap): Bitmap {
+        val w = source.width
+        val h = source.height
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(w * h)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in pixels.indices) {
+            val px = pixels[i]
+            val r = android.graphics.Color.red(px)
+            val g = android.graphics.Color.green(px)
+            val b = android.graphics.Color.blue(px)
+            val lum = (r + g + b) / 3
+            pixels[i] = if (lum > 245) {
+                android.graphics.Color.TRANSPARENT
+            } else {
+                val alpha = ((255 - lum) * 3 / 2).coerceIn(0, 255)
+                android.graphics.Color.argb(alpha, r, g, b)
+            }
+        }
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        return out
+    }
+
     fun saveGeminiKey(value: String) {
         viewModelScope.launch { settings.setGeminiApiKey(value) }
     }

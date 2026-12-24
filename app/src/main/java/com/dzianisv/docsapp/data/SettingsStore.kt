@@ -20,6 +20,23 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[geminiKey] = value.trim() }
     }
 
+    private val seenKey = stringPreferencesKey("discovery_seen_uris")
+    private val discoveryDoneKey = stringPreferencesKey("discovery_done")
+
+    val discoverySeen: Flow<Set<String>> = context.dataStore.data.map {
+        it[seenKey]?.split("\n")?.filter { v -> v.isNotBlank() }?.toSet() ?: emptySet()
+    }
+    val discoveryDone: Flow<Boolean> = context.dataStore.data.map { it[discoveryDoneKey] == "1" }
+
+    suspend fun addDiscoverySeen(uris: Collection<String>) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[seenKey]?.split("\n")?.filter { it.isNotBlank() }?.toMutableSet() ?: mutableSetOf()
+            current += uris
+            prefs[seenKey] = current.joinToString("\n")
+            prefs[discoveryDoneKey] = "1"
+        }
+    }
+
     suspend fun setLibraryFolderUri(value: String?) {
         context.dataStore.edit { prefs ->
             if (value == null) prefs.remove(folderKey) else prefs[folderKey] = value
