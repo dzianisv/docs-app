@@ -11,12 +11,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -51,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -116,6 +123,26 @@ fun DocsAppApp(vm: AppViewModel) {
                 vm.clearMessage()
             }
         }
+        var signTarget by remember { mutableStateOf<DocEntity?>(null) }
+        var showPad by remember { mutableStateOf(false) }
+        var signatureVersion by remember { mutableStateOf(0) }
+        if (showPad) {
+            SignaturePadScreen(vm) {
+                showPad = false
+                signatureVersion++
+            }
+            return@MaterialTheme
+        }
+        signTarget?.let { doc ->
+            SignScreen(
+                vm = vm,
+                doc = doc,
+                signatureVersion = signatureVersion,
+                onNeedSignature = { showPad = true },
+                onBack = { signTarget = null }
+            )
+            return@MaterialTheme
+        }
         Scaffold(
             topBar = {
                 TopAppBar(title = { Text(listOf("Inbox", "Explorer", "Settings")[tab]) })
@@ -144,9 +171,9 @@ fun DocsAppApp(vm: AppViewModel) {
             Column(Modifier.fillMaxSize().padding(padding)) {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 when (tab) {
-                    0 -> InboxScreen(vm)
-                    1 -> ExplorerScreen(vm)
-                    else -> SettingsScreen(vm)
+                    0 -> InboxScreen(vm, onSign = { signTarget = it })
+                    1 -> ExplorerScreen(vm, onSign = { signTarget = it })
+                    else -> SettingsScreen(vm, onDrawSignature = { showPad = true }, signatureVersion = signatureVersion)
                 }
             }
         }
@@ -154,7 +181,7 @@ fun DocsAppApp(vm: AppViewModel) {
 }
 
 @Composable
-fun InboxScreen(vm: AppViewModel) {
+fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit) {
     val pending by vm.pending.collectAsState()
     val context = LocalContext.current
 
@@ -227,13 +254,13 @@ fun InboxScreen(vm: AppViewModel) {
             }
         }
         items(pending, key = { it.id }) { doc ->
-            PendingItem(doc, vm)
+            PendingItem(doc, vm, onSign)
         }
     }
 }
 
 @Composable
-fun PendingItem(doc: DocEntity, vm: AppViewModel) {
+fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit) {
     val thumbnail by produceState<Bitmap?>(initialValue = null, doc.id) {
         value = withContext(Dispatchers.IO) { AppViewModel.loadThumbnail(doc) }
     }
@@ -262,6 +289,10 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel) {
                 }
             }
         )
+        TextButton(
+            onClick = { onSign(doc) },
+            modifier = Modifier.padding(start = 16.dp).testTag("sign_${doc.id}")
+        ) { Text("Sign") }
         LazyRow(Modifier.padding(horizontal = 16.dp)) {
             items(Categories.ALL) { category ->
                 FilterChip(
@@ -276,7 +307,7 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel) {
 }
 
 @Composable
-fun ExplorerScreen(vm: AppViewModel) {
+fun ExplorerScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit) {
     val accepted by vm.accepted.collectAsState()
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
@@ -318,10 +349,16 @@ fun ExplorerScreen(vm: AppViewModel) {
                     },
                     modifier = Modifier.testTag("explorer_item_${doc.id}")
                 )
-                TextButton(
-                    onClick = { openDoc(context, doc) },
-                    modifier = Modifier.padding(start = 16.dp)
-                ) { Text("Open") }
+                androidx.compose.foundation.layout.Row {
+                    TextButton(
+                        onClick = { openDoc(context, doc) },
+                        modifier = Modifier.padding(start = 16.dp)
+                    ) { Text("Open") }
+                    TextButton(
+                        onClick = { onSign(doc) },
+                        modifier = Modifier.testTag("sign_explorer_${doc.id}")
+                    ) { Text("Sign") }
+                }
             }
         }
     }
@@ -355,7 +392,7 @@ private fun openDoc(context: android.content.Context, doc: DocEntity) {
 }
 
 @Composable
-fun SettingsScreen(vm: AppViewModel) {
+fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersion: Int) {
     val key by vm.geminiKey.collectAsState()
     val folder by vm.folderUri.collectAsState()
     val context = LocalContext.current
@@ -375,7 +412,24 @@ fun SettingsScreen(vm: AppViewModel) {
         }
     }
 
+    val signature = remember(signatureVersion) { vm.signatureBitmap() }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp)) {
+        item {
+            ListItem(
+                headlineContent = { Text("Signature") },
+                supportingContent = { Text(if (signature == null) "No signature saved yet." else "Signature saved. It can be stamped on any document.") }
+            )
+            signature?.let {
+                Image(
+                    it.asImageBitmap(), contentDescription = "Saved signature",
+                    modifier = Modifier.fillMaxWidth().height(80.dp), contentScale = ContentScale.Fit
+                )
+            }
+            OutlinedButton(
+                onClick = onDrawSignature,
+                modifier = Modifier.fillMaxWidth().testTag("draw_signature_button")
+            ) { Text(if (signature == null) "Draw signature" else "Replace signature") }
+        }
         item {
             ListItem(
                 headlineContent = { Text("Gemini API key (optional)") },
@@ -411,6 +465,192 @@ fun SettingsScreen(vm: AppViewModel) {
             }
             if (folder != null) {
                 TextButton(onClick = { vm.saveFolder(null) }) { Text("Use app library") }
+            }
+        }
+    }
+}
+
+// ---------------- Signature pad ----------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SignaturePadScreen(vm: AppViewModel, onDone: () -> Unit) {
+    val strokes = remember { mutableStateListOf<List<androidx.compose.ui.geometry.Offset>>() }
+    var current by remember { mutableStateOf<List<androidx.compose.ui.geometry.Offset>>(emptyList()) }
+    var canvasSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val ink = MaterialTheme.colorScheme.onSurface
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("Draw signature") }) }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+            Text("Sign with your finger or stylus, then Save. The signature is stored on this device and reused for every document.")
+            androidx.compose.material3.Surface(
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth().height(280.dp).padding(vertical = 16.dp)
+            ) {
+                androidx.compose.foundation.Canvas(
+                    modifier = Modifier.fillMaxSize()
+                        .onSizeChanged { canvasSize = it }
+                        .testTag("signature_pad")
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { offset -> current = listOf(offset) },
+                                onDrag = { change, _ -> current = current + change.position },
+                                onDragEnd = {
+                                    if (current.isNotEmpty()) strokes.add(current)
+                                    current = emptyList()
+                                }
+                            )
+                        }
+                ) {
+                    for (stroke in strokes + listOf(current)) {
+                        if (stroke.size > 1) {
+                            val path = androidx.compose.ui.graphics.Path()
+                            path.moveTo(stroke[0].x, stroke[0].y)
+                            for (point in stroke.drop(1)) path.lineTo(point.x, point.y)
+                            drawPath(path, color = ink, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 6f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                        } else if (stroke.size == 1) {
+                            drawCircle(color = ink, radius = 3f, center = stroke[0])
+                        }
+                    }
+                }
+            }
+            androidx.compose.foundation.layout.Row {
+                OutlinedButton(onClick = { strokes.clear(); current = emptyList() }, modifier = Modifier.testTag("signature_clear")) { Text("Clear") }
+                TextButton(onClick = onDone) { Text("Cancel") }
+            }
+            Button(
+                onClick = {
+                    if (strokes.isNotEmpty() && canvasSize.width > 0) {
+                        vm.saveSignature(renderSignature(strokes, canvasSize))
+                    }
+                    onDone()
+                },
+                modifier = Modifier.fillMaxWidth().testTag("signature_save")
+            ) { Text("Save signature") }
+        }
+    }
+}
+
+private fun renderSignature(strokes: List<List<androidx.compose.ui.geometry.Offset>>, size: androidx.compose.ui.unit.IntSize): Bitmap {
+    val width = 1200
+    val height = (1200f * size.height / size.width).toInt().coerceAtLeast(100)
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    val paint = android.graphics.Paint().apply {
+        color = android.graphics.Color.BLACK
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = 10f
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        strokeJoin = android.graphics.Paint.Join.ROUND
+        isAntiAlias = true
+    }
+    val sx = width.toFloat() / size.width
+    val sy = height.toFloat() / size.height
+    for (stroke in strokes) {
+        if (stroke.size < 2) continue
+        val path = android.graphics.Path()
+        path.moveTo(stroke[0].x * sx, stroke[0].y * sy)
+        for (point in stroke.drop(1)) path.lineTo(point.x * sx, point.y * sy)
+        canvas.drawPath(path, paint)
+    }
+    return bitmap
+}
+
+// ---------------- Sign screen ----------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SignScreen(
+    vm: AppViewModel,
+    doc: DocEntity,
+    signatureVersion: Int,
+    onNeedSignature: () -> Unit,
+    onBack: () -> Unit
+) {
+    val page by produceState<Bitmap?>(initialValue = null, doc.id) {
+        value = vm.loadPageBitmap(doc)
+    }
+    val signature = remember(signatureVersion) { vm.signatureBitmap() }
+    var cx by remember { mutableStateOf(0.78f) }
+    var cy by remember { mutableStateOf(0.88f) }
+    var widthFrac by remember { mutableStateOf(0.3f) }
+    var boxSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Sign document") },
+                navigationIcon = {
+                    TextButton(onClick = onBack) { Text("Back") }
+                }
+            )
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+            ListItem(
+                headlineContent = { Text(doc.filename) },
+                supportingContent = { Text("The signed copy is saved next to the original; the original is not changed.") }
+            )
+            val pageBitmap = page
+            if (pageBitmap == null) {
+                Text("Loading page…")
+            } else {
+                androidx.compose.foundation.layout.Box(
+                    Modifier.fillMaxWidth()
+                        .aspectRatio(pageBitmap.width.toFloat() / pageBitmap.height)
+                        .onSizeChanged { boxSize = it }
+                ) {
+                    Image(pageBitmap.asImageBitmap(), contentDescription = "Document page", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    val sig = signature
+                    if (sig != null && boxSize.width > 0) {
+                        val sigWidthPx = boxSize.width * widthFrac
+                        val sigHeightPx = sigWidthPx * sig.height / sig.width
+                        Image(
+                            sig.asImageBitmap(),
+                            contentDescription = "Signature",
+                            modifier = Modifier
+                                .offset {
+                                    androidx.compose.ui.unit.IntOffset(
+                                        (cx * boxSize.width - sigWidthPx / 2).toInt(),
+                                        (cy * boxSize.height - sigHeightPx / 2).toInt()
+                                    )
+                                }
+                                .width(density.run { sigWidthPx.toDp() })
+                                .aspectRatio(sig.width.toFloat() / sig.height)
+                                .testTag("signature_overlay")
+                                .pointerInput(boxSize) {
+                                    detectDragGestures { _, dragAmount ->
+                                        cx = (cx + dragAmount.x / boxSize.width).coerceIn(0f, 1f)
+                                        cy = (cy + dragAmount.y / boxSize.height).coerceIn(0f, 1f)
+                                    }
+                                }
+                        )
+                    }
+                }
+            }
+            if (signature == null) {
+                Text("No signature saved yet.")
+                Button(onClick = onNeedSignature, modifier = Modifier.fillMaxWidth().testTag("draw_signature_from_sign")) {
+                    Text("Draw signature")
+                }
+            } else {
+                Text("Signature size")
+                androidx.compose.material3.Slider(
+                    value = widthFrac,
+                    onValueChange = { widthFrac = it },
+                    valueRange = 0.15f..0.5f,
+                    modifier = Modifier.testTag("signature_size")
+                )
+                Text("Drag the signature to position it.")
+                Button(
+                    onClick = {
+                        vm.signDocument(doc, cx, cy, widthFrac)
+                        onBack()
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("apply_signature")
+                ) { Text("Apply signature") }
             }
         }
     }

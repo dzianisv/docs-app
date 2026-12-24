@@ -59,6 +59,32 @@ class FilenameBuilderTest {
         assertTrue(name.length <= 80)
     }
 
+
+    @Test
+    fun signedNameAppendsSuffix() {
+        val name = FilenameBuilder.signedName("Receipt_2026-12-23_Costco_124-50_Groceries.pdf")
+        assertEquals("Receipt_2026-12-23_Costco_124-50_Groceries_Signed.pdf", name)
+    }
+
+    @Test
+    fun signedNameStaysWithinCap() {
+        val base = "Contract_2026-01-01_" + "A".repeat(50) + "_Desc.pdf"
+        val name = FilenameBuilder.signedName(base)
+        assertTrue("length was ${name.length}", name.length <= 80)
+        assertTrue(name.endsWith("_Signed.pdf"))
+    }
+
+    @Test
+    fun signedNameCollisionAddsHash() {
+        val name = FilenameBuilder.signedName(
+            "Receipt_2026-12-23_Costco_124-50_Groceries.pdf",
+            exists = { it.endsWith("_Signed.pdf") },
+            seed = "abc123"
+        )
+        assertTrue(name, name.matches(Regex("Receipt_2026-12-23_Costco_124-50_Groceries_Signed_[0-9a-f]{4}\\.pdf")))
+        assertTrue(name.length <= 80)
+    }
+
     @Test
     fun unknownCategoryFallsBackToOther() {
         val name = FilenameBuilder.build("Whatever", null, null, null, null, "jpg")

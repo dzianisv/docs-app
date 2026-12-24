@@ -98,4 +98,36 @@ object FilenameBuilder {
         val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
+
+    /**
+     * Signed copy name: same name + "_Signed" before the extension, still
+     * within the 80-char cap (base truncated when needed), hash suffix on
+     * collision.
+     */
+    fun signedName(filename: String, exists: (String) -> Boolean = { false }, seed: String = ""): String {
+        val dot = filename.lastIndexOf('.')
+        val base = if (dot > 0) filename.substring(0, dot) else filename
+        val ext = if (dot > 0) filename.substring(dot + 1) else "pdf"
+        var trimmed = base
+        while (trimmed.length + "_Signed".length + 1 + ext.length > MAX_LENGTH && trimmed.isNotEmpty()) {
+            trimmed = trimmed.dropLast(1).trimEnd('_', '-')
+        }
+        var candidate = trimmed + "_Signed." + ext
+        if (exists(candidate)) {
+            val hash = sha256Hex(seed + candidate).substring(0, 4)
+            var withHash = trimmed + "_Signed_" + hash + "." + ext
+            while (withHash.length > MAX_LENGTH && trimmed.isNotEmpty()) {
+                trimmed = trimmed.dropLast(1).trimEnd('_', '-')
+                withHash = trimmed + "_Signed_" + hash + "." + ext
+            }
+            candidate = withHash
+            var counter = 1
+            while (exists(candidate)) {
+                val h = sha256Hex(seed + filename + counter).substring(0, 4)
+                candidate = trimmed + "_Signed_" + h + "." + ext
+                counter++
+            }
+        }
+        return candidate
+    }
 }

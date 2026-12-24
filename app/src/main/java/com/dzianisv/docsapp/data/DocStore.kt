@@ -27,6 +27,7 @@ data class DocEntity(
     val localPath: String?,
     val sha256: String,
     val confidence: Double,
+    val signed: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 ) {
     companion object {
@@ -67,7 +68,7 @@ interface DocDao {
     suspend fun get(id: Long): DocEntity?
 }
 
-@Database(entities = [DocEntity::class], version = 1, exportSchema = false)
+@Database(entities = [DocEntity::class], version = 2, exportSchema = false)
 abstract class DocDatabase : RoomDatabase() {
     abstract fun dao(): DocDao
 }

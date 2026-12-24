@@ -14,6 +14,7 @@ import com.dzianisv.docsapp.core.GeminiClient
 import com.dzianisv.docsapp.core.Ocr
 import com.dzianisv.docsapp.core.RuleExtractor
 import com.dzianisv.docsapp.core.SampleReceipt
+import com.dzianisv.docsapp.core.SignatureStore
 import com.dzianisv.docsapp.data.DocDatabase
 import com.dzianisv.docsapp.data.DocEntity
 import com.dzianisv.docsapp.data.SettingsStore
@@ -31,7 +32,7 @@ import java.security.MessageDigest
 import java.util.UUID
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
-    private val db = Room.databaseBuilder(app, DocDatabase::class.java, "docs.db").build()
+    private val db = Room.databaseBuilder(app, DocDatabase::class.java, "docs.db").fallbackToDestructiveMigration(true).build()
     val dao = db.dao()
     val settings = SettingsStore(app)
 
@@ -232,6 +233,186 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _busy.value = false
             }
         }
+    }
+
+
+    // ---------------- Signing ----------------
+
+    fun signatureBitmap(): Bitmap? = SignatureStore.load(getApplication())
+
+    fun saveSignature(bitmap: Bitmap) {
+        SignatureStore.save(getApplication(), bitmap)
+        _message.value = "Signature saved"
+    }
+
+    /** Page image used by the sign screen: the image itself, or the last PDF page. */
+    suspend fun loadPageBitmap(doc: DocEntity): Bitmap? = withContext(Dispatchers.IO) {
+        val path = doc.localPath ?: doc.uriString
+        try {
+            if (path.endsWith(".pdf", true)) {
+                pdfPage(path, lastPage = true, maxWidth = 1400)
+            } else if (File(path).exists()) {
+                BitmapFactory.decodeFile(path)
+            } else null
+        } catch (e: Exception) { null }
+    }
+
+    private fun pdfPage(path: String, lastPage: Boolean, maxWidth: Int): Bitmap? {
+        val file = File(path)
+        if (!file.exists()) return null
+        return try {
+            android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                android.graphics.pdf.PdfRenderer(pfd).use { renderer ->
+                    if (renderer.pageCount == 0) return null
+                    val index = if (lastPage) renderer.pageCount - 1 else 0
+                    renderer.openPage(index).use { page ->
+                        val scale = (maxWidth.toFloat() / page.width).coerceAtMost(1f)
+                        val w = (page.width * scale).toInt().coerceAtLeast(1)
+                        val h = (page.height * scale).toInt().coerceAtLeast(1)
+                        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        bitmap.eraseColor(android.graphics.Color.WHITE)
+                        page.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bitmap
+                    }
+                }
+            }
+        } catch (e: Exception) { null }
+    }
+
+    private fun stamp(base: Bitmap, signature: Bitmap, cxFrac: Float, cyFrac: Float, widthFrac: Float): Bitmap {
+        val out = base.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = android.graphics.Canvas(out)
+        val sigWidth = (out.width * widthFrac).toInt().coerceAtLeast(10)
+        val sigHeight = (sigWidth * signature.height.toFloat() / signature.width).toInt().coerceAtLeast(10)
+        val scaled = Bitmap.createScaledBitmap(signature, sigWidth, sigHeight, true)
+        var left = cxFrac * out.width - sigWidth / 2f
+        var top = cyFrac * out.height - sigHeight / 2f
+        left = left.coerceIn(0f, (out.width - sigWidth).toFloat().coerceAtLeast(0f))
+        top = top.coerceIn(0f, (out.height - sigHeight).toFloat().coerceAtLeast(0f))
+        canvas.drawBitmap(scaled, left, top, null)
+        return out
+    }
+
+    /**
+     * Creates a NEW signed copy of [doc] in the library; the original is
+     * untouched. Placement is given as fractions of the page size
+     * (signature center + width), matching the sign-screen preview.
+     */
+    fun signDocument(doc: DocEntity, cxFrac: Float, cyFrac: Float, widthFrac: Float) {
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                val ctx = getApplication<Application>()
+                val signature = SignatureStore.load(ctx)
+                    ?: throw IllegalStateException("Draw a signature first")
+                val ext = doc.filename.substringAfterLast('.', "pdf").lowercase()
+                val sourcePath = doc.localPath ?: doc.uriString
+                val stampedFile: File
+                val outExt: String
+                if (ext == "pdf") {
+                    outExt = "pdf"
+                    stampedFile = File(pendingDir(), "signed-${UUID.randomUUID()}.pdf")
+                    withContext(Dispatchers.IO) { writeSignedPdf(File(sourcePath), signature, cxFrac, cyFrac, widthFrac, stampedFile) }
+                } else {
+                    outExt = ext
+                    val base = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(sourcePath) }
+                        ?: throw IllegalStateException("Cannot read document image")
+                    val stamped = stamp(base, signature, cxFrac, cyFrac, widthFrac)
+                    stampedFile = File(pendingDir(), "signed-${UUID.randomUUID()}.$ext")
+                    withContext(Dispatchers.IO) {
+                        stampedFile.outputStream().use { out ->
+                            if (ext == "png") stamped.compress(Bitmap.CompressFormat.PNG, 100, out)
+                            else stamped.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                        }
+                    }
+                }
+                val desired = FilenameBuilder.signedName(doc.filename, seed = doc.sha256)
+                val (finalName, targetUriString) = placeInLibrary(stampedFile, desired, outExt)
+                val sha = withContext(Dispatchers.IO) { sha256(File(targetUriString).takeIf { File(it).exists() } ?: stampedFile) }
+                withContext(Dispatchers.IO) { stampedFile.delete() }
+                dao.insert(
+                    doc.copy(
+                        id = 0,
+                        filename = finalName,
+                        status = DocEntity.STATUS_ACCEPTED,
+                        uriString = targetUriString,
+                        localPath = null,
+                        sha256 = sha,
+                        signed = true,
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
+                _message.value = "Signed copy saved as $finalName"
+            } catch (e: Exception) {
+                _message.value = "Signing failed: ${e.message}"
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    private fun writeSignedPdf(source: File, signature: Bitmap, cxFrac: Float, cyFrac: Float, widthFrac: Float, out: File) {
+        val pdf = android.graphics.pdf.PdfDocument()
+        try {
+            android.os.ParcelFileDescriptor.open(source, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                android.graphics.pdf.PdfRenderer(pfd).use { renderer ->
+                    for (i in 0 until renderer.pageCount) {
+                        renderer.openPage(i).use { page ->
+                            val w = (page.width * 1.5f).toInt().coerceAtLeast(1)
+                            val h = (page.height * 1.5f).toInt().coerceAtLeast(1)
+                            var bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            bitmap.eraseColor(android.graphics.Color.WHITE)
+                            page.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            if (i == renderer.pageCount - 1) {
+                                bitmap = stamp(bitmap, signature, cxFrac, cyFrac, widthFrac)
+                            }
+                            val info = android.graphics.pdf.PdfDocument.PageInfo.Builder(bitmap.width, bitmap.height, i).create()
+                            val pdfPage = pdf.startPage(info)
+                            pdfPage.canvas.drawBitmap(bitmap, 0f, 0f, null)
+                            pdf.finishPage(pdfPage)
+                        }
+                    }
+                }
+            }
+            out.outputStream().use { pdf.writeTo(it) }
+        } finally {
+            pdf.close()
+        }
+    }
+
+    /** Copies [source] into the SAF folder (if chosen) or the app library under [desiredName], resolving collisions with a hash suffix. Returns (finalName, uriString). */
+    private suspend fun placeInLibrary(source: File, desiredName: String, ext: String): Pair<String, String> {
+        val ctx = getApplication<Application>()
+        val folder = settings.libraryFolderUri.first()
+        fun uniqueName(exists: (String) -> Boolean): String {
+            if (!exists(desiredName)) return desiredName
+            var counter = 0
+            while (true) {
+                val hash = FilenameBuilder.sha256Hex(desiredName + counter).substring(0, 4)
+                val dot = desiredName.lastIndexOf('.')
+                val candidate = desiredName.substring(0, dot) + "_" + hash + "." + desiredName.substring(dot + 1)
+                if (!exists(candidate)) return candidate
+                counter++
+            }
+        }
+        if (folder != null) {
+            val dir = DocumentFile.fromTreeUri(ctx, Uri.parse(folder))
+                ?: throw IllegalStateException("Folder not available")
+            val name = uniqueName { dir.findFile(it) != null }
+            val target = dir.createFile(mimeForExt(ext), name)
+                ?: throw IllegalStateException("Cannot create file in chosen folder")
+            withContext(Dispatchers.IO) {
+                ctx.contentResolver.openOutputStream(target.uri)?.use { outStream ->
+                    FileInputStream(source).use { it.copyTo(outStream) }
+                } ?: throw IllegalStateException("Cannot write to chosen folder")
+            }
+            return name to target.uri.toString()
+        }
+        val dir = libraryDir()
+        val name = uniqueName { File(dir, it).exists() }
+        val target = File(dir, name)
+        withContext(Dispatchers.IO) { source.copyTo(target, overwrite = true) }
+        return name to target.absolutePath
     }
 
     fun saveGeminiKey(value: String) {

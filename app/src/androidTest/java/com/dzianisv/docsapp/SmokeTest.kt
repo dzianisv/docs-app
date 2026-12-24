@@ -6,7 +6,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -64,6 +67,41 @@ class SmokeTest {
         val files = library.listFiles()?.map { it.name } ?: emptyList()
         assertTrue("expected a Receipt_ file in library, got $files", files.any { it.startsWith("Receipt_") })
         screenshot(context, "04-done")
+
+        // ---- Sign it: draw a signature on the pad, stamp the document ----
+        composeRule.onNodeWithText("Sign").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithText("Draw signature").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Draw signature").performClick()
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithTag("signature_pad").fetchSemanticsNodes().isNotEmpty()
+        }
+        screenshot(context, "05-signature-pad")
+        composeRule.onNodeWithTag("signature_pad").performTouchInput {
+            swipe(androidx.compose.ui.geometry.Offset(80f, 140f), androidx.compose.ui.geometry.Offset(520f, 140f), 400)
+        }
+        composeRule.onNodeWithTag("signature_save").performClick()
+
+        // Back on the sign screen: apply the signature.
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithTag("apply_signature").fetchSemanticsNodes().isNotEmpty()
+        }
+        screenshot(context, "06-sign-screen")
+        composeRule.onNodeWithTag("apply_signature").performClick()
+
+        // A _Signed item appears in the Explorer and the signed file exists.
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithText("_Signed", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        screenshot(context, "07-signed-in-explorer")
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            library.listFiles()?.any { it.name.contains("_Signed") } == true
+        }
+        val after = library.listFiles()?.map { it.name } ?: emptyList()
+        assertTrue("expected a _Signed file in library, got $after", after.any { it.contains("_Signed") })
+        // Original untouched: the unsigned Receipt_ file is still there too.
+        assertTrue("original must remain, got $after", after.any { it.startsWith("Receipt_") && !it.contains("_Signed") })
     }
 
     private fun screenshot(context: Context, name: String) {
