@@ -11,6 +11,7 @@ for i in $(seq 1 60); do
   sleep 5
 done
 echo "emulator sdk=$SDK"
+gradle installDebug --no-daemon
 adb shell pm grant com.dzianisv.docsapp android.permission.READ_MEDIA_IMAGES || true
 gradle connectedDebugAndroidTest --no-daemon
 STATUS=$?

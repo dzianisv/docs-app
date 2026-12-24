@@ -218,7 +218,19 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit) {
         if (granted) vm.discoverNew() else permissionLauncher.launch(permission)
     }
     LaunchedEffect(discoveryDone) {
-        if (!discoveryDone) requestDiscovery()
+        // First run: discover silently ONLY if the permission is already
+        // granted — never pop a permission dialog at launch. The Rescan
+        // button is the explicit place that asks.
+        if (!discoveryDone) {
+            val permission = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                android.Manifest.permission.READ_MEDIA_IMAGES
+            } else {
+                android.Manifest.permission.READ_EXTERNAL_STORAGE
+            }
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, permission) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (granted) vm.discoverNew()
+        }
     }
 
     LazyColumn(Modifier.fillMaxSize()) {
