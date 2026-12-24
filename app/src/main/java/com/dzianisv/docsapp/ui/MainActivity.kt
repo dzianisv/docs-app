@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
@@ -36,7 +37,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
@@ -298,11 +301,17 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit) {
     val thumbnail by produceState<Bitmap?>(initialValue = null, doc.id) {
         value = withContext(Dispatchers.IO) { AppViewModel.loadThumbnail(doc) }
     }
+    val unreadable = doc.ocrText.isBlank()
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         ListItem(
             headlineContent = { Text(doc.filename, modifier = Modifier.testTag("pending_name_${doc.id}")) },
             supportingContent = {
-                Text("Confidence ${(doc.confidence * 100).toInt()}% · ${doc.category}")
+                if (unreadable) {
+                    // Could-not-read state (wireframe screen 11).
+                    Text("No text found — photo may be blurry.")
+                } else {
+                    Text("Confidence ${(doc.confidence * 100).toInt()}% · ${doc.category}")
+                }
             },
             leadingContent = {
                 thumbnail?.let {
@@ -323,6 +332,18 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit) {
                 }
             }
         )
+        if (unreadable) {
+            androidx.compose.foundation.layout.Row(Modifier.padding(start = 16.dp)) {
+                TextButton(
+                    onClick = { vm.reprocess(doc) },
+                    modifier = Modifier.testTag("reprocess_${doc.id}")
+                ) { Text("Rescan") }
+                TextButton(
+                    onClick = { vm.nameManually(doc) },
+                    modifier = Modifier.testTag("manual_${doc.id}")
+                ) { Text("Name manually") }
+            }
+        }
         TextButton(
             onClick = { onSign(doc) },
             modifier = Modifier.padding(start = 16.dp).testTag("sign_${doc.id}")
@@ -732,6 +753,29 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit) {
     }
 
     val access = remember(resumeTick, folder) { hasAnyAccess(context, folder) }
+    val busy by vm.busy.collectAsState()
+    var sortMode by remember { mutableStateOf(0) } // 0 = Date, 1 = Name, 2 = Amount
+    var listMode by remember { mutableStateOf(false) }
+    val sortedItems = remember(gridItemsList, sortMode) {
+        when (sortMode) {
+            1 -> gridItemsList.sortedBy { it.name.lowercase() }
+            2 -> gridItemsList.sortedByDescending {
+                it.doc?.amount?.replace("$", "")?.replace(",", "")?.toDoubleOrNull() ?: -1.0
+            }
+            else -> gridItemsList
+        }
+    }
+    fun openItem(item: GridItem) {
+        val doc = item.doc
+        when {
+            doc != null && doc.status == DocEntity.STATUS_ACCEPTED -> openDoc(context, doc)
+            doc != null -> goInbox()
+            item.found != null -> {
+                vm.ingestFound(item.found)
+                goInbox()
+            }
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -766,15 +810,66 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit) {
                 modifier = Modifier.padding(start = 8.dp).testTag("home_rescan_button")
             ) { Text("Rescan") }
         }
+        // Wireframe screen 2: count line, sort control, grid/list toggle.
+        androidx.compose.foundation.layout.Row(
+            Modifier.padding(horizontal = 16.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            Text(
+                "${sortedItems.size} docs · auto-scanned",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("home_count")
+            )
+            androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+            IconButton(onClick = { listMode = false }, modifier = Modifier.testTag("home_view_grid")) {
+                Icon(Icons.Filled.GridView, contentDescription = "Grid view")
+            }
+            IconButton(onClick = { listMode = true }, modifier = Modifier.testTag("home_view_list")) {
+                Icon(Icons.Filled.ViewList, contentDescription = "List view")
+            }
+        }
+        LazyRow(Modifier.padding(horizontal = 16.dp)) {
+            item {
+                Text("Sort:", modifier = Modifier.padding(end = 8.dp, top = 10.dp))
+            }
+            items(listOf("Date", "Name", "Amount")) { label ->
+                val mode = listOf("Date", "Name", "Amount").indexOf(label)
+                FilterChip(
+                    selected = sortMode == mode,
+                    onClick = { sortMode = mode },
+                    label = { Text(label) },
+                    modifier = Modifier.padding(end = 4.dp).testTag("sort_" + label.lowercase())
+                )
+            }
+        }
+        if (busy) {
+            // Processing state (wireframe screen 11).
+            ListItem(
+                headlineContent = { Text("Reading text…") },
+                supportingContent = { Text("OCR is running on a document. It will appear here when ready.") },
+                modifier = Modifier.testTag("processing_state")
+            )
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
         if (gridItemsList.isEmpty()) {
             ListItem(
-                headlineContent = { Text("No documents found yet") },
+                headlineContent = {
+                    Text(
+                        if (access) {
+                            // Truly empty state (wireframe screen 11).
+                            "No documents found on this phone yet."
+                        } else {
+                            // Permission denied state (wireframe screen 11).
+                            "Permission needed to list your documents"
+                        }
+                    )
+                },
                 supportingContent = {
                     Text(
                         if (access) {
-                            "Documents in Documents, Downloads, Pictures and scanner folders will appear here automatically."
+                            "Scan a document to get started — it will be named and indexed automatically."
                         } else {
-                            "DocsApp has no access to your files yet, so the grid is empty. Grant access or choose a folder to list the documents already on this phone."
+                            "Your documents in Documents, Downloads, Pictures and scanner folders are hidden until you grant access or pick a folder. The grid is never silently empty."
                         }
                     )
                 }
@@ -792,21 +887,38 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit) {
                 }
             }
         }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxSize().testTag("home_grid")
-        ) {
-            gridItems(gridItemsList, key = { it.key }) { item ->
-                GridCard(item, vm) {
-                    val doc = item.doc
-                    when {
-                        doc != null && doc.status == DocEntity.STATUS_ACCEPTED -> openDoc(context, doc)
-                        doc != null -> goInbox()
-                        item.found != null -> {
-                            vm.ingestFound(item.found)
-                            goInbox()
+        if (listMode) {
+            LazyColumn(Modifier.fillMaxSize().testTag("home_list")) {
+                items(sortedItems, key = { it.key }) { item ->
+                    val thumbnail by produceState<Bitmap?>(initialValue = null, item.key) {
+                        value = withContext(Dispatchers.IO) {
+                            AppViewModel.loadAnyThumbnail(context, item.uriString, item.isPdf)
                         }
                     }
+                    ListItem(
+                        headlineContent = { Text(item.name, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                        supportingContent = { Text(item.label) },
+                        leadingContent = {
+                            thumbnail?.let {
+                                Image(
+                                    it.asImageBitmap(), contentDescription = "Document preview",
+                                    modifier = Modifier.height(56.dp), contentScale = ContentScale.Fit
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .clickable { openItem(item) }
+                            .testTag("grid_" + item.name)
+                    )
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.fillMaxSize().testTag("home_grid")
+            ) {
+                gridItems(sortedItems, key = { it.key }) { item ->
+                    GridCard(item, vm) { openItem(item) }
                 }
             }
         }

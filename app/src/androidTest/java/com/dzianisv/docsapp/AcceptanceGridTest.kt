@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.printToLog
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -111,6 +112,23 @@ class AcceptanceGridTest {
             "seeded docs must be badged as New",
             composeRule.onAllNodesWithText("New").fetchSemanticsNodes().isNotEmpty()
         )
+
+        // Wireframe screen 2 controls: the "N docs · auto-scanned" line,
+        // the sort chips and the grid/list toggle must all be there.
+        composeRule.onNodeWithTag("home_count").assertIsDisplayed()
+        assertTrue(
+            "count line must report the docs",
+            composeRule.onAllNodesWithText("docs · auto-scanned", substring = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        )
+        composeRule.onNodeWithTag("sort_name").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_view_list").performClick()
+        composeRule.waitUntil(timeoutMillis = 15_000) {
+            composeRule.onAllNodesWithTag("home_list").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("grid_SeedContract.pdf").assertIsDisplayed()
+        screenshot(context, "00e-home-list-view")
+        composeRule.onNodeWithTag("home_view_grid").performClick()
     }
 
     /** Clicks the grant button of the system permission dialog, whatever its exact label. */

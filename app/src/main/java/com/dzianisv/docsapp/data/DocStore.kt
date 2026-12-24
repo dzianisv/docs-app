@@ -58,6 +58,9 @@ interface DocDao {
     @Query("SELECT filename FROM docs WHERE status = 'ACCEPTED'")
     suspend fun acceptedFilenames(): List<String>
 
+    @Query("SELECT * FROM docs WHERE sha256 = :sha LIMIT 1")
+    suspend fun findBySha(sha: String): DocEntity?
+
     @Insert
     suspend fun insert(doc: DocEntity): Long
 

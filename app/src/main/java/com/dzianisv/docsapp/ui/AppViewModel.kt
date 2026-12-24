@@ -249,6 +249,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             GeminiClient.refine(key, ocrText)?.let { extracted = it }
         }
         val sha = withContext(Dispatchers.IO) { sha256(local) }
+        // Duplicate state (wireframe screen 11): the same file content is
+        // already indexed — never insert a second copy, say what it is.
+        val existing = dao.findBySha(sha)
+        if (existing != null) {
+            withContext(Dispatchers.IO) { local.delete() }
+            _message.value = "Already in library as ${existing.filename} — duplicate skipped"
+            return
+        }
         val proposed = FilenameBuilder.build(
             category = extracted.category,
             isoDate = extracted.isoDate,
@@ -275,6 +283,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 confidence = extracted.confidence
             )
         )
+    }
+
+    /** "Could not read" state, Rescan action: run OCR + naming on the pending file again. */
+    fun reprocess(doc: DocEntity) {
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                val path = doc.localPath ?: return@launch
+                val file = File(path)
+                if (!file.exists()) return@launch
+                dao.delete(doc.id)
+                processLocalFile(file, file.extension.lowercase())
+            } catch (e: Exception) {
+                _message.value = "Rescan failed: ${e.message}"
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    /** "Could not read" state, Name manually action: park the doc under Other with an editable placeholder name. */
+    fun nameManually(doc: DocEntity) {
+        viewModelScope.launch {
+            val ext = doc.filename.substringAfterLast('.', "pdf")
+            val renamed = FilenameBuilder.build(
+                "Other", doc.isoDate, doc.issuer, doc.amount, "Manual-name", ext, seed = doc.sha256
+            )
+            dao.update(doc.copy(category = "Other", filename = renamed, desc = "Manual-name"))
+        }
     }
 
     fun setCategory(doc: DocEntity, category: String) {
