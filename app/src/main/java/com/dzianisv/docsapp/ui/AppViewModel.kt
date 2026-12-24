@@ -328,7 +328,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val desired = FilenameBuilder.signedName(doc.filename, seed = doc.sha256)
                 val (finalName, targetUriString) = placeInLibrary(stampedFile, desired, outExt)
-                val sha = withContext(Dispatchers.IO) { sha256(File(targetUriString).takeIf { File(it).exists() } ?: stampedFile) }
+                val targetFile = File(targetUriString)
+                val shaSource = if (targetFile.exists()) targetFile else stampedFile
+                val sha = withContext(Dispatchers.IO) { sha256(shaSource) }
                 withContext(Dispatchers.IO) { stampedFile.delete() }
                 dao.insert(
                     doc.copy(
