@@ -1,0 +1,101 @@
+package com.dzianisv.docsapp.core
+
+import java.security.MessageDigest
+
+/** Closed category list for document filenames. */
+object Categories {
+    val ALL = listOf(
+        "Receipt", "Invoice", "Contract", "Fine", "Gift-Certificate", "Ticket",
+        "Insurance", "Tax", "Medical", "Warranty", "ID", "Letter",
+        "Statement", "Certificate", "Other"
+    )
+}
+
+/**
+ * Builds FS-safe filenames: Category_YYYY-MM-DD_Issuer_Amount_Short-desc.ext
+ * ASCII slug only, max 80 chars total (desc truncated first), a _<4hex>
+ * suffix is appended when [exists] reports a collision.
+ */
+object FilenameBuilder {
+    const val MAX_LENGTH = 80
+
+    fun slug(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        val cleaned = raw.trim()
+            .replace(Regex("[^A-Za-z0-9]+"), "-")
+            .replace(Regex("-+"), "-")
+            .trim('-')
+        if (cleaned.isEmpty()) return ""
+        // Capitalize the first letter of each dash-separated word, keep the rest.
+        return cleaned.split("-").joinToString("-") { word ->
+            word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        }
+    }
+
+    fun amountSlug(amount: String?): String {
+        if (amount.isNullOrBlank()) return ""
+        val numeric = amount.replace(Regex("[^0-9.]"), "")
+        if (numeric.isBlank()) return ""
+        return numeric.replace(".", "-").trim('-')
+    }
+
+    fun build(
+        category: String,
+        isoDate: String?,
+        issuer: String?,
+        amount: String?,
+        desc: String?,
+        ext: String,
+        exists: (String) -> Boolean = { false },
+        seed: String = ""
+    ): String {
+        val cleanExt = ext.lowercase().trimStart('.').ifBlank { "pdf" }
+        val cat = if (category in Categories.ALL) category else "Other"
+        val datePart = if (!isoDate.isNullOrBlank() && isoDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) isoDate else "Undated"
+        val issuerPart = slug(issuer)
+        val amountPart = amountSlug(amount)
+        var descPart = slug(desc)
+
+        fun assemble(desc: String, suffix: String): String {
+            val parts = mutableListOf(cat, datePart)
+            if (issuerPart.isNotEmpty()) parts += issuerPart
+            if (amountPart.isNotEmpty()) parts += amountPart
+            if (desc.isNotEmpty()) parts += desc
+            return parts.joinToString("_") + suffix + "." + cleanExt
+        }
+
+        var candidate = assemble(descPart, "")
+        while (candidate.length > MAX_LENGTH && descPart.isNotEmpty()) {
+            descPart = descPart.dropLast(1).trim('-')
+            candidate = assemble(descPart, "")
+        }
+        if (candidate.length > MAX_LENGTH) {
+            // Last resort: hard truncate the whole base name.
+            val over = candidate.length - MAX_LENGTH
+            val base = candidate.removeSuffix(".$cleanExt")
+            candidate = base.dropLast(over).trimEnd('_', '-') + "." + cleanExt
+        }
+        if (exists(candidate)) {
+            val hash = sha256Hex(seed + candidate).substring(0, 4)
+            var withSuffix = assemble(descPart, "_$hash")
+            while (withSuffix.length > MAX_LENGTH && descPart.isNotEmpty()) {
+                descPart = descPart.dropLast(1).trim('-')
+                withSuffix = assemble(descPart, "_$hash")
+            }
+            var counter = 1
+            var final = withSuffix
+            while (exists(final)) {
+                val h = sha256Hex(seed + candidate + counter).substring(0, 4)
+                final = assemble(descPart, "_$h")
+                counter++
+            }
+            return final
+        }
+        return candidate
+    }
+
+    fun sha256Hex(text: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+}
