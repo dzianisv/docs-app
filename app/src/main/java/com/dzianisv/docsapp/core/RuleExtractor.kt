@@ -17,7 +17,7 @@ data class ExtractedDoc(
 object RuleExtractor {
 
     private val isoDateRe = Regex("""(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})""")
-    private val usDateRe = Regex("""(\d{1,2})[/.-](\d{1,2})[/.-](20\d{2})""")
+    private val usDateRe = Regex("""(\d{1,2})\s*[/.-]\s*(\d{1,2})\s*[/.-]\s*(20\d{2})""")
     private val monthNameRe = Regex(
         """(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),?\s+(20\d{2})""",
         RegexOption.IGNORE_CASE

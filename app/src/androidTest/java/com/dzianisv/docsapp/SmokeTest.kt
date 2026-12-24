@@ -137,6 +137,9 @@ class SmokeTest {
             if (bitmap != null) {
                 FileOutputStream(file).use { out -> bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out) }
                 bitmap.recycle()
+                android.util.Log.i("SMOKESHOT", "wrote ${file.absolutePath} len=${file.length()}")
+            } else {
+                android.util.Log.e("SMOKESHOT", "no bitmap for $name")
             }
         } catch (t: Throwable) {
             // Screenshots are evidence, never a reason to fail the test.

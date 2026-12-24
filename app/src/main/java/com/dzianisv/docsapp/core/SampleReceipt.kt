@@ -31,12 +31,12 @@ object SampleReceipt {
         line("Store 123 Seattle WA", 40f, 70f)
         line("12/23/2026  10:42 AM", 40f, 90f)
         line("Groceries", 44f, 70f)
-        line("Milk 2gal        6.99", 40f, 60f)
-        line("Eggs 24ct        8.49", 40f, 60f)
-        line("Bread            4.25", 40f, 90f)
-        line("TOTAL          $124.50", 48f, 80f)
-        line("Cash           $130.00", 40f, 60f)
-        line("Change           $5.50", 40f, 90f)
+        line("Milk 2gal   6.99", 40f, 60f)
+        line("Eggs 24ct   8.49", 40f, 60f)
+        line("Bread   4.25", 40f, 90f)
+        line("TOTAL   $124.50", 48f, 80f)
+        line("Cash   $130.00", 40f, 60f)
+        line("Change   $5.50", 40f, 90f)
         line("THANK YOU", 44f, 70f)
         return bitmap
     }

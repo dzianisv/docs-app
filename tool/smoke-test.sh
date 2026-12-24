@@ -15,7 +15,7 @@ gradle installDebug --no-daemon
 adb shell pm grant com.dzianisv.docsapp android.permission.READ_MEDIA_IMAGES || true
 gradle connectedDebugAndroidTest --no-daemon
 STATUS=$?
-adb shell "ls -la /sdcard/Android/data/com.dzianisv.docsapp/files/ || true"
+adb shell "ls -laR /sdcard/Android/data/com.dzianisv.docsapp/files/" > "$RUN_DIR/adb-ls.txt" 2>&1 || true
 adb pull /sdcard/Android/data/com.dzianisv.docsapp/files/smoke-screenshots "$RUN_DIR/" || true
 ls -la "$RUN_DIR" || true
 exit $STATUS
