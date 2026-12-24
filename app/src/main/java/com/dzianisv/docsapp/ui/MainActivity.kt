@@ -14,6 +14,8 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -545,7 +547,7 @@ fun SignaturePadScreen(vm: AppViewModel, onDone: () -> Unit) {
     Scaffold(
         topBar = { TopAppBar(title = { Text("Draw signature") }) }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState())) {
             Text("Sign with your finger or stylus, then Save. The signature is stored on this device and reused for every document.")
             androidx.compose.material3.Surface(
                 tonalElevation = 2.dp,
@@ -663,7 +665,7 @@ fun SignScreen(
             )
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState())) {
             ListItem(
                 headlineContent = { Text(doc.filename) },
                 supportingContent = { Text("The signed copy is saved next to the original; the original is not changed.") }
