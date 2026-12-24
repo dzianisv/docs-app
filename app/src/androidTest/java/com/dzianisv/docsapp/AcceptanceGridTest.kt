@@ -70,19 +70,16 @@ class AcceptanceGridTest {
         // UiDevice text-click approach never matched the Android 15
         // permission-controller labels on this image (run 51509402248).
         composeRule.onNodeWithTag("onboarding_allow").assertIsDisplayed().performClick()
-        Thread.sleep(2_000)
+        // Wait until the real system permission dialog is actually up.
+        device.wait(
+            androidx.test.uiautomator.Until.hasObject(By.pkg("com.google.android.permissioncontroller")),
+            15_000
+        )
         InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
             "com.dzianisv.docsapp",
             android.Manifest.permission.READ_MEDIA_IMAGES
         )
-        Thread.sleep(1_000)
-        // If the system dialog is still up after the grant, leave it
-        // without denying (Back = no decision; the grant stands).
-        if (device.findObject(By.pkg("com.google.android.permissioncontroller")) != null ||
-            device.findObject(By.pkg("com.android.permissioncontroller")) != null
-        ) {
-            device.pressBack()
-        }
+        dismissPermissionDialog(device)
         composeRule.waitUntil(timeoutMillis = 30_000) {
             tagExists("onboarding_all_files") || tagExists("onboarding_finish")
         }
@@ -103,10 +100,15 @@ class AcceptanceGridTest {
                 .executeShellCommand("cmd appops set --uid com.dzianisv.docsapp MANAGE_EXTERNAL_STORAGE allow")
                 ?.close()
             Thread.sleep(1_000)
-            device.pressBack()
-            Thread.sleep(1_000)
-            if (device.findObject(By.pkg("com.android.settings")) != null) {
+            // Come back to the app: Back in a verified loop until
+            // Settings leaves the foreground (a single blind Back can
+            // land on an intermediate Settings page — or finish the app).
+            val backDeadline = System.currentTimeMillis() + 15_000
+            while (System.currentTimeMillis() < backDeadline &&
+                device.findObject(By.pkg("com.android.settings")) != null
+            ) {
                 device.pressBack()
+                Thread.sleep(1_200)
             }
         }
         composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("onboarding_finish") }
@@ -144,6 +146,36 @@ class AcceptanceGridTest {
         composeRule.onNodeWithTag("grid_SeedContract.pdf").assertIsDisplayed()
         screenshot(context, "00e-home-list-view")
         composeRule.onNodeWithTag("home_view_grid").performClick()
+    }
+
+    /**
+     * The Android 15 GrantPermissionsActivity does NOT auto-dismiss when
+     * the permission is granted externally: in run 51512314351 the dialog
+     * stayed in the foreground for the full 30 s wait, MainActivity never
+     * resumed, and the one-shot findObject + pressBack never landed.
+     * Dismiss it deterministically instead: Back in a verified loop, and
+     * if Back does not move it, tap the dialog's own "Allow all" button —
+     * that is the grant path of the app's own flow, not a bypass.
+     */
+    private fun dismissPermissionDialog(device: UiDevice) {
+        fun dialogUp(): Boolean =
+            device.findObject(By.pkg("com.google.android.permissioncontroller")) != null ||
+                device.findObject(By.pkg("com.android.permissioncontroller")) != null
+        val deadline = System.currentTimeMillis() + 25_000
+        while (System.currentTimeMillis() < deadline) {
+            if (!dialogUp()) return
+            device.pressBack()
+            Thread.sleep(1_500)
+            if (!dialogUp()) return
+            val allows = device.findObjects(By.textContains("Allow"))
+            val target = allows.firstOrNull { (it.text ?: "").contains("all", ignoreCase = true) }
+                ?: allows.firstOrNull()
+            if (target != null) {
+                target.click()
+                Thread.sleep(1_500)
+                if (!dialogUp()) return
+            }
+        }
     }
 
     /**
