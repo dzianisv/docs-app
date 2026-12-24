@@ -73,7 +73,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          { echo "### Failed run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; echo; echo '```'; tail -n 250 /tmp/unit-test.log /tmp/android-test.log /tmp/assemble.log 2>/dev/null; echo '```'; echo; echo "**Test results:**"; for f in app/build/test-results/testDebugUnitTest/*.xml; do [ -f "$f" ] && { echo '```xml'; cat "$f"; echo '```'; }; done; } > /tmp/comment.md
+          { echo "### Failed run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; echo; for f in /tmp/unit-test.log /tmp/android-test.log /tmp/assemble.log; do if [ -f "$f" ]; then echo '```'; tail -n 200 "$f"; echo '```'; fi; done; echo "**Test results:**"; for f in app/build/test-results/testDebugUnitTest/*.xml; do if [ -f "$f" ]; then echo '```xml'; cat "$f"; echo '```'; fi; done; true; } > /tmp/comment.md
           head -c 60000 /tmp/comment.md > /tmp/comment-trunc.md
           jq -Rs '{body: .}' /tmp/comment-trunc.md > /tmp/payload.json
           curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/json" --data @/tmp/payload.json "https://api.github.com/repos/$GITHUB_REPOSITORY/issues/1/comments" | head -c 300
