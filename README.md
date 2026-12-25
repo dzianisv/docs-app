@@ -29,9 +29,9 @@ CI builds everything (no local Android SDK needed): push to `main` runs unit
 tests + debug APK; a `v*` tag builds the release APK and runs the emulator
 smoke tests (fresh-install acceptance + the v0.1.6 -> current upgrade path).
 
-Signing: since v0.1.12 every build uses ONE stable keystore, restored in
+Signing: since v0.1.13 every build uses ONE stable keystore, restored in
 CI from the `KEYSTORE_P12_BASE64` Actions secret to `docsapp.keystore`
 (alias `androiddebugkey`). Versions up to v0.1.11 were each signed with a
-fresh per-run keystore, so they cannot be updated in place — v0.1.12
-needs a one-time reinstall over them; from v0.1.12 on, upgrades install
+fresh per-run keystore, so they cannot be updated in place — v0.1.13
+needs a one-time reinstall over them; from v0.1.13 on, upgrades install
 normally.

@@ -133,9 +133,13 @@ class AuditFixesTest {
             }
 
             // ---- Inbox badge (wireframe screen 2): 2 pending docs ----
+            // The badge sits inside the Inbox NavigationBarItem, whose
+            // semantics merge descendants — the tag only exists in the
+            // UNMERGED tree.
             try {
                 composeRule.waitUntil(timeoutMillis = 30_000) {
-                    composeRule.onAllNodesWithTag("inbox_badge").fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithTag("inbox_badge", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
                 }
             } catch (e: Throwable) {
                 composeRule.onRoot().printToLog("AUDIT")

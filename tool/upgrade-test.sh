@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Upgrade-path test (v0.1.12): the flow no earlier version ever
+# Upgrade-path test (v0.1.13): the flow no earlier version ever
 # exercised. An old build's index — photos, a text file, an accepted
 # document — must survive / be purged correctly when the new build is
 # installed OVER it.
@@ -9,7 +9,7 @@
 # install ANY newer build over it (INSTALL_FAILED_UPDATE_INCOMPATIBLE)
 # — step 0 below demonstrates exactly that with the real release
 # asset. The purge test therefore builds the v0.1.6 TAG with the new
-# stable keystore, which is also how every release from v0.1.12 on
+# stable keystore, which is also how every release from v0.1.13 on
 # will be upgraded in real life.
 set -x
 RUN_DIR="tool/smoke-screenshots/${GITHUB_RUN_ID:-local}-upgrade-$(date +%Y%m%d%H%M%S)"

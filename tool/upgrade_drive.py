@@ -64,12 +64,26 @@ def swipe_up():
     time.sleep(1.2)
 
 
+def dismiss_anr(ns):
+    """A system '... isn't responding' dialog (seen on the loaded CI
+    emulator) blocks the whole screen; 'Wait' is the only safe tap."""
+    if any("isn't responding" in n["text"] for n in ns):
+        for n in ns:
+            if n["text"] == "Wait":
+                tap(n["cx"], n["cy"])
+                return True
+    return False
+
+
 def wait_for(pred, timeout=60, scroll=False, what=""):
     deadline = time.time() + timeout
     last = []
     while time.time() < deadline:
         ns = nodes(dump())
         last = ns
+        if dismiss_anr(ns):
+            time.sleep(2)
+            continue
         hit = pred(ns)
         if hit is not None:
             return hit
@@ -115,7 +129,7 @@ def main():
                     return (want, n)
         return None
 
-    label, node = wait_for(onboarding_pred, timeout=90, what="onboarding button")
+    label, node = wait_for(onboarding_pred, timeout=150, what="onboarding button")
     tap(node["cx"], node["cy"])
     if label == "Allow access to documents":
         label, node = wait_for(onboarding_pred, timeout=60, what="onboarding step 2")

@@ -25,7 +25,7 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * The upgrade path, exercised for the first time (v0.1.12): the
+ * The upgrade path, exercised for the first time (v0.1.13): the
  * dedicated CI job (tool/upgrade-test.sh) installs a v0.1.6 build
  * signed with the stable key, seeds its index through the old app's
  * own UI (a camera photo and a PDF tapped in its grid; the PDF

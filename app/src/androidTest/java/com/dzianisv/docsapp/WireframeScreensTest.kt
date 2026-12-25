@@ -153,9 +153,23 @@ class WireframeScreensTest {
                 composeRule.onRoot().printToLog("WIREFRAME")
                 throw e
             }
-            composeRule.onNodeWithText("results · searched OCR text", substring = true)
-                .assertIsDisplayed()
+            // The count line is the first item of the results list;
+            // wait for it to exist, photograph the state, then assert
+            // visibility (v0.1.12's first run failed the bare assert
+            // with "not displayed" and left no evidence — dump the
+            // tree if it ever happens again).
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                composeRule.onAllNodesWithText("results · searched OCR text", substring = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
             screenshot(context, "11-search-snippet")
+            try {
+                composeRule.onNodeWithText("results · searched OCR text", substring = true)
+                    .assertIsDisplayed()
+            } catch (e: Throwable) {
+                composeRule.onRoot().printToLog("WIREFRAME")
+                throw e
+            }
 
             // ---- Document view (wireframe screen 4) ----
             composeRule.onNodeWithTag("explorer_item_$docId").performClick()
