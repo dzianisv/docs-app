@@ -12,21 +12,21 @@ android {
     applicationId = "com.dzianisv.docsapp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 12
-    versionName = "0.1.11"
+    versionCode = 13
+    versionName = "0.1.12"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
   signingConfigs {
-    create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/upload.keystore"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
-    }
-    create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
+    // ONE stable keystore for every build (v0.1.12 fix): up to v0.1.11
+    // CI generated a fresh keystore per run, so every release APK had a
+    // different signature and Android refused to install it over the
+    // previous version — in-place upgrades (and the upgrade purges that
+    // run on first launch after one) could never happen. The keystore
+    // now lives in the KEYSTORE_P12_BASE64 Actions secret and is
+    // restored to ${rootDir}/docsapp.keystore by every workflow.
+    create("ci") {
+      storeFile = file(System.getenv("KEYSTORE_PATH") ?: "${rootDir}/docsapp.keystore")
       storePassword = "android"
       keyAlias = "androiddebugkey"
       keyPassword = "android"
@@ -37,10 +37,10 @@ android {
     release {
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfig = signingConfigs.getByName("release")
+      signingConfig = signingConfigs.getByName("ci")
     }
     debug {
-      signingConfig = signingConfigs.getByName("debugConfig")
+      signingConfig = signingConfigs.getByName("ci")
     }
   }
   compileOptions {

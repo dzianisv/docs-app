@@ -11,8 +11,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -44,6 +48,8 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -218,7 +224,19 @@ fun DocsAppApp(vm: AppViewModel) {
                     )
                     NavigationBarItem(colors = navColors,
                         selected = tab == 1, onClick = { tab = 1 },
-                        icon = { Icon(Icons.Filled.ReceiptLong, contentDescription = "Inbox") },
+                        icon = {
+                            // Wireframe screen 2: the Inbox tab carries
+                            // its pending count as a badge ("Inbox · 2").
+                            BadgedBox(badge = {
+                                if (pendingDocs.isNotEmpty()) {
+                                    Badge(modifier = Modifier.testTag("inbox_badge")) {
+                                        Text("${pendingDocs.size}")
+                                    }
+                                }
+                            }) {
+                                Icon(Icons.Filled.ReceiptLong, contentDescription = "Inbox")
+                            }
+                        },
                         label = { Text("Inbox") }
                     )
                     NavigationBarItem(colors = navColors,
@@ -251,6 +269,28 @@ fun DocsAppApp(vm: AppViewModel) {
         }
     }
 }
+
+/**
+ * File types the Import pickers offer (v0.1.12): everything the app can
+ * name and index — images and PDFs, plus the Office/ODF/RTF/EPUB
+ * document set. Before, only image/* + PDF were offered, so a .docx on
+ * the phone could be discovered but never imported by hand.
+ */
+private val IMPORT_MIMES = arrayOf(
+    "image/*",
+    "application/pdf",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.ms-excel",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-powerpoint",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/rtf",
+    "application/vnd.oasis.opendocument.text",
+    "application/vnd.oasis.opendocument.spreadsheet",
+    "application/vnd.oasis.opendocument.presentation",
+    "application/epub+zip"
+)
 
 @Composable
 fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntity) -> Unit) {
@@ -315,7 +355,7 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntit
                 }
                 OutlinedButton(
                     border = SketchBorder,
-                    onClick = { pickLauncher.launch(arrayOf("image/*", "application/pdf")) },
+                    onClick = { pickLauncher.launch(IMPORT_MIMES) },
                     modifier = Modifier.fillMaxWidth().testTag("import_button")
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
@@ -329,14 +369,13 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntit
                     Icon(Icons.Filled.Search, contentDescription = null)
                     Text("Rescan phone for documents")
                 }
-                OutlinedButton(
-                    border = SketchBorder,
-                    onClick = { vm.ingestSampleReceipt() },
-                    modifier = Modifier.fillMaxWidth().testTag("sample_button")
-                ) {
-                    Icon(Icons.Filled.ReceiptLong, contentDescription = null)
-                    Text("Try sample receipt")
-                }
+                // Debug builds only: the sample-receipt entry point is
+                // defined in src/debug; the release source set defines
+                // it as an empty composable, so no sample/demo
+                // affordance ships in the release APK (v0.1.12 — Den's
+                // v0.1.6 phone screenshot showed "Try sample receipt"
+                // in the production Inbox).
+                SampleEntryButton(vm)
             }
         }
         // Batch state (wireframe screen 11): one tap accepts every
@@ -361,31 +400,54 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntit
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntity) -> Unit) {
     val thumbnail by produceState<Bitmap?>(initialValue = null, doc.id) {
         value = withContext(Dispatchers.IO) { AppViewModel.loadThumbnail(doc) }
     }
     val unreadable = doc.ocrText.isBlank()
+    val isImage = doc.filename.substringAfterLast('.', "").lowercase() in
+        setOf("jpg", "jpeg", "png", "webp")
+    // Low-confidence state (v0.1.12): the OCR read something, but the
+    // pipeline barely trusts it. Say so plainly and offer the same way
+    // out as the could-not-read state, instead of presenting a junk
+    // name as a normal proposal (Den's "Other_Undated_9-59-M-G-M_…").
+    val lowConfidence = !unreadable && isImage && doc.confidence < 0.40
+    var confirmDelete by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         ListItem(
-            headlineContent = { Text(doc.filename, fontFamily = FontFamily.Monospace, modifier = Modifier.testTag("pending_name_${doc.id}")) },
+            headlineContent = {
+                Text(
+                    doc.filename, fontFamily = FontFamily.Monospace,
+                    maxLines = 3,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("pending_name_${doc.id}")
+                )
+            },
             supportingContent = {
-                if (unreadable) {
-                    // Could-not-read state (wireframe screen 11) for
-                    // images; Office/text files carry no OCR text by
-                    // design — they are named from the file name.
-                    val isImage = doc.filename.substringAfterLast('.', "").lowercase() in
-                        setOf("jpg", "jpeg", "png", "webp")
-                    Text(
-                        if (isImage) {
-                            "No text found — photo may be blurry."
-                        } else {
-                            "Named from the file name — tap Edit name to adjust."
-                        }
-                    )
-                } else {
-                    Text("Confidence ${(doc.confidence * 100).toInt()}% · ${doc.category}")
+                when {
+                    unreadable -> {
+                        // Could-not-read state (wireframe screen 11) for
+                        // images; Office/text files carry no OCR text by
+                        // design — they are named from the file name.
+                        Text(
+                            if (isImage) {
+                                "No text found — photo may be blurry."
+                            } else {
+                                "Named from the file name — tap Edit name to adjust."
+                            }
+                        )
+                    }
+                    lowConfidence -> {
+                        Text(
+                            "Low confidence — this name is a guess. Check it, or name it yourself.",
+                            modifier = Modifier.testTag("low_confidence_${doc.id}")
+                        )
+                    }
+                    else -> {
+                        Text("Confidence ${(doc.confidence * 100).toInt()}% · ${doc.category}")
+                    }
                 }
             },
             leadingContent = {
@@ -401,13 +463,30 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, o
                     IconButton(onClick = { vm.accept(doc) }, modifier = Modifier.testTag("accept_${doc.id}")) {
                         Icon(Icons.Filled.Check, contentDescription = "Accept")
                     }
-                    IconButton(onClick = { vm.deletePending(doc) }) {
+                    IconButton(onClick = { confirmDelete = true }, modifier = Modifier.testTag("delete_${doc.id}")) {
                         Icon(Icons.Filled.Delete, contentDescription = "Delete")
                     }
                 }
             }
         )
-        if (unreadable) {
+        if (confirmDelete) {
+            // Delete confirm (wireframe screen 11) — pending docs get
+            // the same confirm as library docs (v0.1.12).
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { confirmDelete = false },
+                title = { Text("Delete document?") },
+                text = {
+                    Text("Delete ${doc.filename}? The copy DocsApp made for processing is removed; the original file on your phone stays.")
+                },
+                confirmButton = {
+                    TextButton(onClick = { confirmDelete = false; vm.deletePending(doc) }) { Text("Delete") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
+                }
+            )
+        }
+        if (unreadable || lowConfidence) {
             androidx.compose.foundation.layout.Row(Modifier.padding(start = 16.dp)) {
                 TextButton(
                     onClick = { vm.reprocess(doc) },
@@ -429,8 +508,13 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, o
                 modifier = Modifier.testTag("edit_name_${doc.id}")
             ) { Text("Edit name") }
         }
-        LazyRow(Modifier.padding(horizontal = 16.dp)) {
-            items(Categories.ALL) { category ->
+        // Category chips WRAP (v0.1.12): a LazyRow here could rest
+        // scrolled with the first chip clipped at the screen edge —
+        // Den's phone screenshot showed exactly that (a chip cut in
+        // half at the left edge). A FlowRow cannot clip: every
+        // category is on screen, like the wireframe's flex-wrap chips.
+        FlowRow(Modifier.padding(horizontal = 16.dp)) {
+            Categories.ALL.forEach { category ->
                 FilterChip(
                     selected = doc.category == category,
                     onClick = { vm.setCategory(doc, category) },
@@ -918,6 +1002,7 @@ fun OnboardingScreen(vm: AppViewModel) {
  * Rescans on entry and on every resume — new files appear with no
  * import step. Tapping a "New" card sends it to the rename flow.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> Unit) {
     val gridItemsList by vm.gridItems.collectAsState()
@@ -990,6 +1075,31 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
             else -> gridItemsList
         }
     }
+    // Search on the grid itself (wireframe screen 2, v0.1.12): before,
+    // the Home grid had no search at all — search lived only in the
+    // Explorer tab, so the first screen Den sees could not be searched.
+    // Matches the file name for every item, plus OCR text and fields
+    // for items already in the index.
+    var homeQuery by remember { mutableStateOf("") }
+    val searching = homeQuery.isNotBlank()
+    val displayItems = remember(sortedItems, homeQuery) {
+        if (!searching) {
+            sortedItems
+        } else {
+            val q = homeQuery.trim()
+            sortedItems.filter { item ->
+                item.name.contains(q, ignoreCase = true) ||
+                    item.doc?.let { doc ->
+                        com.dzianisv.docsapp.core.Snippet.matchesAll(
+                            q, doc.filename, doc.ocrText, doc.issuer,
+                            doc.category, doc.isoDate, doc.amount
+                        )
+                    } == true
+            }
+        }
+    }
+    // Long-press delete (PRD: the grid carries a delete option).
+    var longPressed by remember { mutableStateOf<GridItem?>(null) }
     fun openItem(item: GridItem) {
         val doc = item.doc
         when {
@@ -1028,7 +1138,7 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
             }
             OutlinedButton(
                 border = SketchBorder,
-                onClick = { pickLauncher.launch(arrayOf("image/*", "application/pdf")) },
+                onClick = { pickLauncher.launch(IMPORT_MIMES) },
                 modifier = Modifier.padding(start = 8.dp).testTag("home_import_button")
             ) { Text("Import") }
             OutlinedButton(
@@ -1037,16 +1147,34 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
                 modifier = Modifier.padding(start = 8.dp).testTag("home_rescan_button")
             ) { Text("Rescan") }
         }
+        // Wireframe screen 2: the search bar sits on the grid itself.
+        OutlinedTextField(
+            value = homeQuery,
+            onValueChange = { homeQuery = it },
+            label = { Text("Search in docs — text, issuer, amount") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                .testTag("home_search_field")
+        )
         // Wireframe screen 2: count line, sort control, grid/list toggle.
         androidx.compose.foundation.layout.Row(
             Modifier.padding(horizontal = 16.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
         ) {
-            Text(
-                "${sortedItems.size} docs · auto-scanned",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("home_count")
-            )
+            if (searching) {
+                Text(
+                    "${displayItems.size} results for '$homeQuery'",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("home_search_count")
+                )
+            } else {
+                Text(
+                    "${sortedItems.size} docs · auto-scanned",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("home_count")
+                )
+            }
             androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
             IconButton(onClick = { listMode = false }, modifier = Modifier.testTag("home_view_grid")) {
                 Icon(Icons.Filled.GridView, contentDescription = "Grid view")
@@ -1079,6 +1207,14 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
                 modifier = Modifier.testTag("processing_state")
             )
             LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        if (searching && displayItems.isEmpty()) {
+            // Home search no-match state (wireframe screens 2 + 10).
+            ListItem(
+                headlineContent = { Text("Nothing found for '$homeQuery'") },
+                supportingContent = { Text("Try fewer words, or Rescan.") },
+                modifier = Modifier.testTag("home_search_empty")
+            )
         }
         if (gridItemsList.isEmpty()) {
             ListItem(
@@ -1119,7 +1255,7 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
         }
         if (listMode) {
             LazyColumn(Modifier.fillMaxSize().testTag("home_list")) {
-                items(sortedItems, key = { it.key }) { item ->
+                items(displayItems, key = { it.key }) { item ->
                     val thumbnail by produceState<Bitmap?>(initialValue = null, item.key) {
                         value = withContext(Dispatchers.IO) {
                             AppViewModel.loadAnyThumbnail(context, item.uriString, item.isPdf)
@@ -1137,7 +1273,10 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
                             }
                         },
                         modifier = Modifier
-                            .clickable { openItem(item) }
+                            .combinedClickable(
+                                onClick = { openItem(item) },
+                                onLongClick = { longPressed = item }
+                            )
                             .testTag("grid_" + item.name)
                     )
                 }
@@ -1147,17 +1286,56 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
                 columns = GridCells.Fixed(2),
                 modifier = Modifier.fillMaxSize().testTag("home_grid")
             ) {
-                gridItems(sortedItems, key = { it.key }) { item ->
-                    GridCard(item, vm) { openItem(item) }
+                gridItems(displayItems, key = { it.key }) { item ->
+                    GridCard(item, vm, onClick = { openItem(item) }, onLongClick = { longPressed = item })
                 }
             }
+        }
+        // Long-press delete (PRD: grid/list with a delete option;
+        // wireframe screen 11: delete is always confirmed). An indexed
+        // doc is deleted from the index (+ library copy for accepted);
+        // an unprocessed phone file is only removed from the grid —
+        // its file on the phone is never touched.
+        longPressed?.let { item ->
+            val doc = item.doc
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { longPressed = null },
+                title = { Text("Delete document?") },
+                text = {
+                    Text(
+                        when {
+                            doc != null && doc.status == DocEntity.STATUS_ACCEPTED ->
+                                "Delete ${item.name} from the library and the index? This cannot be undone."
+                            doc != null ->
+                                "Delete ${item.name}? The copy DocsApp made for processing is removed; the original file on your phone stays."
+                            else ->
+                                "Remove ${item.name} from the grid? The file itself stays on your phone — it just stops being listed."
+                        }
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        longPressed = null
+                        when {
+                            doc != null && doc.status == DocEntity.STATUS_ACCEPTED ->
+                                vm.deleteAccepted(doc)
+                            doc != null -> vm.deletePending(doc)
+                            item.found != null -> vm.hideFound(item.found)
+                        }
+                    }) { Text(if (doc != null) "Delete" else "Remove") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { longPressed = null }) { Text("Cancel") }
+                },
+                modifier = Modifier.testTag("grid_delete_dialog")
+            )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun GridCard(item: GridItem, vm: AppViewModel, onClick: () -> Unit) {
+private fun GridCard(item: GridItem, vm: AppViewModel, onClick: () -> Unit, onLongClick: () -> Unit) {
     val context = LocalContext.current
     val thumbnail by produceState<Bitmap?>(initialValue = null, item.key) {
         value = withContext(Dispatchers.IO) {
@@ -1165,17 +1343,23 @@ private fun GridCard(item: GridItem, vm: AppViewModel, onClick: () -> Unit) {
         }
     }
     OutlinedCard(
-        onClick = onClick,
         border = SketchBorder,
-        modifier = Modifier.padding(6.dp).testTag("grid_" + item.name)
+        modifier = Modifier.padding(6.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .testTag("grid_" + item.name)
     ) {
         Column(Modifier.padding(8.dp)) {
             val thumb = thumbnail
             if (thumb != null) {
+                // Letterboxed on white (v0.1.12): the page is shown
+                // whole, like a sheet of paper in its frame. Crop filled
+                // the frame with the page's middle band — for a normal
+                // document page (text at the top) the card photographed
+                // as a blank white box in the v0.1.11 smoke screenshots.
                 Image(
                     thumb.asImageBitmap(), contentDescription = "Document preview",
-                    modifier = Modifier.fillMaxWidth().height(110.dp),
-                    contentScale = ContentScale.Crop
+                    modifier = Modifier.fillMaxWidth().height(110.dp).background(PaperWhite),
+                    contentScale = ContentScale.Fit
                 )
             } else {
                 Icon(
@@ -1571,7 +1755,7 @@ fun ScanReviewScreen(vm: AppViewModel, onDone: () -> Unit) {
 
 // ---------------- Edit name (wireframe screen 9) ----------------
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EditNameScreen(vm: AppViewModel, doc: DocEntity, onBack: () -> Unit) {
     var category by remember(doc.id) { mutableStateOf(doc.category) }
@@ -1627,8 +1811,10 @@ fun EditNameScreen(vm: AppViewModel, doc: DocEntity, onBack: () -> Unit) {
                 modifier = Modifier.padding(vertical = 8.dp).testTag("edit_validity")
             )
             Text("CATEGORY", style = MaterialTheme.typography.labelLarge)
-            LazyRow(Modifier.padding(vertical = 4.dp)) {
-                items(Categories.ALL) { cat ->
+            // Wrapping chips (v0.1.12) — same anti-clipping fix as the
+            // Inbox: every category visible, none cut at a screen edge.
+            FlowRow(Modifier.padding(vertical = 4.dp)) {
+                Categories.ALL.forEach { cat ->
                     FilterChip(
                         selected = category == cat,
                         onClick = { category = cat; manualName = null },
@@ -1784,10 +1970,17 @@ fun DocViewScreen(
             ListItem(
                 headlineContent = { Text("Category ${doc.category} · Date ${doc.isoDate ?: "—"}") },
                 supportingContent = {
+                    // Friendly location (v0.1.12): the raw internal
+                    // path / content URI is not user information.
+                    val stored = if (doc.uriString.startsWith("content://")) {
+                        "Library folder"
+                    } else {
+                        "App library"
+                    }
                     Text(
                         "Issuer ${doc.issuer ?: "—"} · Amount ${doc.amount?.let { "$$it" } ?: "—"}" +
                             (if (doc.signed) " · Signed" else "") +
-                            "\nStored: ${doc.uriString}"
+                            "\nStored: $stored · indexed for search"
                     )
                 }
             )

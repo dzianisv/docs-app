@@ -167,6 +167,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Long-press on an unprocessed grid item (v0.1.12): hide it from the
+     * grid without ingesting it — the PRD gives the grid a delete
+     * option; for a file that was never processed, "delete" means it
+     * stops being listed (the file itself is never touched). It joins
+     * the discovery-seen set, exactly like a tapped item.
+     */
+    fun hideFound(found: Discovery.Found) {
+        viewModelScope.launch {
+            settings.addDiscoverySeen(listOf(found.uri.toString()))
+            _deviceDocs.value = _deviceDocs.value.filterNot {
+                it.uri.toString() == found.uri.toString()
+            }
+            _message.value = "${found.name} removed from the grid (the file itself was not touched)"
+        }
+    }
+
     /** Tapping a "New" grid item: mark it seen and run the rename pipeline on it. */
     fun ingestFound(found: Discovery.Found) {
         viewModelScope.launch { settings.addDiscoverySeen(listOf(found.uri.toString())) }
@@ -307,20 +324,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (ocrText.isBlank() && !originalName.isNullOrBlank()) {
             // No readable text (Office/text file, or an unreadable image):
             // name the proposal from the original file name — its base
-            // becomes the description, a date in the name is kept.
+            // becomes the description, a date in the name is kept. The
+            // base must pass the same word gate as OCR parts (v0.1.12):
+            // "IMG_4821" or "Screenshot_20261223_222501" are not names.
             val base = originalName.substringBeforeLast('.', originalName)
             extracted = com.dzianisv.docsapp.core.ExtractedDoc(
                 category = "Other",
                 isoDate = RuleExtractor.extractDate(originalName),
                 issuer = null,
                 amount = null,
-                desc = base.takeIf { it.isNotBlank() },
+                desc = base.takeIf {
+                    com.dzianisv.docsapp.core.NameQuality.isMeaningful(it)
+                },
                 confidence = 0.3
             )
         }
         val key = settings.geminiApiKey.first()
         if (key.isNotBlank() && ocrText.isNotBlank()) {
-            GeminiClient.refine(key, ocrText)?.let { extracted = it }
+            GeminiClient.refine(key, ocrText)?.let { refined ->
+                // Gemini output goes through the same word gate as the
+                // rule extractor (v0.1.12) — a refined name must not be
+                // symbol soup either. If both name parts were dropped,
+                // the refinement is not trusted: cap the confidence.
+                val issuer = refined.issuer?.takeIf {
+                    com.dzianisv.docsapp.core.NameQuality.isMeaningful(it)
+                }
+                val desc = refined.desc?.takeIf {
+                    com.dzianisv.docsapp.core.NameQuality.isMeaningful(it)
+                }
+                val dropped = (refined.issuer != null && issuer == null) ||
+                    (refined.desc != null && desc == null)
+                extracted = refined.copy(
+                    issuer = issuer,
+                    desc = desc,
+                    confidence = if (dropped) minOf(refined.confidence, 0.4)
+                    else refined.confidence
+                )
+            }
         }
         val sha = withContext(Dispatchers.IO) { sha256(local) }
         // Duplicate state (wireframe screen 11): the same file content is

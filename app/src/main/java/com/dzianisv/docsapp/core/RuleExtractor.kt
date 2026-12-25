@@ -11,6 +11,32 @@ data class ExtractedDoc(
 )
 
 /**
+ * Quality gate for name parts (v0.1.12): a description or issuer token
+ * must be a real word or name, not OCR symbol soup. Den's phone showed
+ * the proposal "Other_Undated_9-59-M-G-M_AgentPod-Builder.png" — the
+ * "issuer" was the status-bar line "9:59 M G M" (time + icon glyphs
+ * OCR'd as single letters). A part passes only when it contains at
+ * least one real word (a run of 3+ letters) and letters make up at
+ * least half of its alphanumeric characters (kills "IMG_4821",
+ * "Screenshot_20261223_222501", "9 59 M G M"). Trade-off, accepted:
+ * short symbolic issuers like "AT&T" or "W-2" fail the gate and the
+ * document is named by its other fields instead.
+ */
+object NameQuality {
+    fun isMeaningful(raw: String?): Boolean {
+        if (raw.isNullOrBlank()) return false
+        val letters = raw.count { it.isLetter() }
+        val alnum = raw.count { it.isLetterOrDigit() }
+        if (alnum == 0 || letters == 0) return false
+        if (letters * 2 < alnum) return false
+        // At least one token that starts with a run of 3+ letters.
+        return raw.split(Regex("[^A-Za-z0-9]+")).any { token ->
+            token.takeWhile { it.isLetter() }.length >= 3
+        }
+    }
+}
+
+/**
  * Rule-based extractor: dates, amounts, issuer and category heuristics
  * over OCR text. No network, no ML — runs first, Gemini only refines.
  */
@@ -101,7 +127,8 @@ object RuleExtractor {
             val letters = line.count { it.isLetter() }
             if (letters >= 3 && line.length <= 40 && !line.any { it == '$' }) {
                 val cleaned = line.replace(Regex("[^A-Za-z0-9 &.'-]"), " ").trim()
-                if (cleaned.isNotEmpty()) {
+                // v0.1.12: symbol soup ("9 59 M G M") is not an issuer.
+                if (cleaned.isNotEmpty() && NameQuality.isMeaningful(cleaned)) {
                     return cleaned.split(Regex("\\s+")).joinToString(" ") { w ->
                         if (w.length > 1 && w.all { it.isUpperCase() || !it.isLetter() }) {
                             w.lowercase().replaceFirstChar { it.uppercase() }
@@ -123,7 +150,7 @@ object RuleExtractor {
                 skip.none { up.startsWith(it) } && extractDate(line) == null
             ) {
                 val cleaned = line.replace(Regex("[^A-Za-z0-9 ]"), "").trim()
-                if (cleaned.isNotEmpty()) return cleaned
+                if (cleaned.isNotEmpty() && NameQuality.isMeaningful(cleaned)) return cleaned
             }
         }
         return when (category) {

@@ -1,0 +1,267 @@
+package com.dzianisv.docsapp
+
+import android.Manifest
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.printToLog
+import androidx.room.Room
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import com.dzianisv.docsapp.data.DocDatabase
+import com.dzianisv.docsapp.data.DocEntity
+import com.dzianisv.docsapp.ui.MainActivity
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * v0.1.12 audit fixes, exercised end to end:
+ *  - the Inbox tab carries a pending-count badge (wireframe screen 2);
+ *  - a low-confidence proposal shows the honest low-confidence state
+ *    with Rescan / Name manually, not a junk name presented as normal
+ *    (Den's "Other_Undated_9-59-M-G-M_…" proposal);
+ *  - pending delete asks for confirmation (wireframe screen 11) and
+ *    Cancel keeps the document;
+ *  - the Home grid has its own search field (wireframe screen 2) that
+ *    filters the grid and has a no-match state;
+ *  - the sample entry point exists in this DEBUG build (the release
+ *    source set removes it — proven on the release APK separately).
+ *
+ * Pending docs are seeded into the Room index with real files, the
+ * same pattern as WireframeScreensTest; everything after the seed is
+ * real UI.
+ */
+class AuditFixesTest {
+
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
+
+    @Test
+    fun badgeLowConfidenceDeleteConfirmAndHomeSearch() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.uiAutomation.grantRuntimePermission(
+            context.packageName, Manifest.permission.READ_MEDIA_IMAGES
+        )
+
+        val pendingDir = File(context.filesDir, "pending").apply { mkdirs() }
+        fun writePng(name: String, draw: (Canvas, Paint) -> Unit): File {
+            val file = File(pendingDir, name)
+            val bmp = Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            canvas.drawColor(Color.WHITE)
+            val paint = Paint().apply { color = Color.BLACK; textSize = 28f }
+            draw(canvas, paint)
+            FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+            return file
+        }
+        val lowFile = writePng("audit-low.png") { _, _ -> }
+        val hiFile = writePng("audit-hi.png") { canvas, paint ->
+            canvas.drawText("COSTCO WHOLESALE", 40f, 80f, paint)
+            canvas.drawText("TOTAL \$124.50", 40f, 140f, paint)
+        }
+        val hiName = "Receipt_2026-12-03_Costco-Wholesale_124-50_AuditTest.png"
+
+        val db = Room.databaseBuilder(context, DocDatabase::class.java, "docs.db")
+            .addMigrations(DocDatabase.MIGRATION_2_3)
+            .fallbackToDestructiveMigration(true).build()
+        val ids = runBlocking {
+            val lowId = db.dao().insert(
+                DocEntity(
+                    filename = "Other_Undated.png",
+                    category = "Other",
+                    isoDate = null,
+                    issuer = null,
+                    amount = null,
+                    desc = null,
+                    ocrText = "9:59 M G M unreadable blur",
+                    status = DocEntity.STATUS_PENDING,
+                    uriString = lowFile.absolutePath,
+                    localPath = lowFile.absolutePath,
+                    sha256 = "audit-low-0001",
+                    confidence = 0.25,
+                    source = DocEntity.SOURCE_IMPORT
+                )
+            )
+            val hiId = db.dao().insert(
+                DocEntity(
+                    filename = hiName,
+                    category = "Receipt",
+                    isoDate = "2026-12-03",
+                    issuer = "Costco Wholesale",
+                    amount = "124.50",
+                    desc = "AuditTest",
+                    ocrText = "COSTCO WHOLESALE Seattle WA TOTAL \$124.50",
+                    status = DocEntity.STATUS_PENDING,
+                    uriString = hiFile.absolutePath,
+                    localPath = hiFile.absolutePath,
+                    sha256 = "audit-hi-0002",
+                    confidence = 1.0,
+                    source = DocEntity.SOURCE_IMPORT
+                )
+            )
+            lowId to hiId
+        }
+        db.close()
+        val (lowId, hiId) = ids
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            dismissOnboardingIfShown()
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                composeRule.onAllNodesWithText("Inbox").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // ---- Inbox badge (wireframe screen 2): 2 pending docs ----
+            try {
+                composeRule.waitUntil(timeoutMillis = 30_000) {
+                    composeRule.onAllNodesWithTag("inbox_badge").fetchSemanticsNodes().isNotEmpty()
+                }
+            } catch (e: Throwable) {
+                composeRule.onRoot().printToLog("AUDIT")
+                throw e
+            }
+            screenshot(context, "20-inbox-badge")
+
+            // ---- Inbox: low-confidence state + delete confirm ----
+            composeRule.onNodeWithText("Inbox").performClick()
+            // Debug build: the sample entry point is present here; the
+            // release build removes it (separate source set).
+            composeRule.onNodeWithTag("sample_button").assertIsDisplayed()
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                composeRule.onAllNodesWithTag("low_confidence_$lowId").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("low_confidence_$lowId").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("manual_$lowId").assertIsDisplayed()
+            screenshot(context, "21-low-confidence")
+
+            composeRule.waitUntil(timeoutMillis = 15_000) {
+                composeRule.onAllNodesWithTag("delete_$lowId").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("delete_$lowId").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 15_000) {
+                composeRule.onAllNodesWithText(
+                    "The copy DocsApp made for processing is removed", substring = true
+                ).fetchSemanticsNodes().isNotEmpty()
+            }
+            screenshot(context, "22-pending-delete-confirm")
+            composeRule.onNodeWithText("Cancel").performClick()
+            // Cancel keeps the document in the inbox.
+            composeRule.waitUntil(timeoutMillis = 15_000) {
+                composeRule.onAllNodesWithTag("pending_name_$lowId").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // ---- Accept the good receipt, then search for it at Home ----
+            composeRule.onNodeWithTag("accept_$hiId").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                composeRule.onAllNodesWithTag("pending_name_$hiId").fetchSemanticsNodes().isEmpty()
+            }
+            val library = File(context.filesDir, "library")
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                library.listFiles()?.any { it.name == hiName } == true
+            }
+
+            composeRule.onNodeWithText("Home").performClick()
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                composeRule.onAllNodesWithTag("home_search_field").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("home_search_field").performClick()
+            composeRule.onNodeWithTag("home_search_field").performTextInput("costco")
+            try {
+                composeRule.waitUntil(timeoutMillis = 30_000) {
+                    composeRule.onAllNodesWithTag("home_search_count").fetchSemanticsNodes().isNotEmpty() &&
+                        composeRule.onAllNodesWithTag("grid_$hiName").fetchSemanticsNodes().isNotEmpty()
+                }
+            } catch (e: Throwable) {
+                composeRule.onRoot().printToLog("AUDIT")
+                throw e
+            }
+            screenshot(context, "23-home-search")
+
+            composeRule.onNodeWithTag("home_search_field").performTextClearance()
+            composeRule.onNodeWithTag("home_search_field").performTextInput("zzzqqq")
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                composeRule.onAllNodesWithTag("home_search_empty").fetchSemanticsNodes().isNotEmpty()
+            }
+            screenshot(context, "24-home-search-empty")
+            assertTrue("no-match state must be shown", true)
+        }
+    }
+
+    private fun dismissOnboardingIfShown() {
+        try {
+            composeRule.waitUntil(timeoutMillis = 8_000) {
+                composeRule.onAllNodesWithTag("onboarding_skip").fetchSemanticsNodes().isNotEmpty() ||
+                    composeRule.onAllNodesWithText("Inbox").fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: Throwable) {
+            return
+        }
+        if (composeRule.onAllNodesWithTag("onboarding_skip").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithTag("onboarding_skip").performClick()
+        }
+    }
+
+    private fun screenshot(context: Context, name: String) {
+        try {
+            val dir = File(context.filesDir, "smoke-screenshots").apply { mkdirs() }
+            val file = File(dir, "$name.png")
+            var bitmap: Bitmap? = null
+            try {
+                bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
+            } catch (t: Throwable) {
+                System.err.println("captureToImage $name failed: $t")
+            }
+            if (bitmap == null) {
+                bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+            }
+            if (bitmap != null) {
+                FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
+                bitmap.recycle()
+                try {
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "$name.png")
+                        put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                        put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/DocsAppSmoke")
+                        put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                    val uri = context.contentResolver.insert(
+                        android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
+                    )
+                    if (uri != null) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            java.io.FileInputStream(file).use { it.copyTo(out) }
+                        }
+                        values.clear()
+                        values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+                        context.contentResolver.update(uri, values, null, null)
+                    }
+                } catch (t: Throwable) {
+                    System.err.println("mediastore export $name failed: $t")
+                }
+            }
+        } catch (t: Throwable) {
+            System.err.println("screenshot $name failed: $t")
+        }
+    }
+}
