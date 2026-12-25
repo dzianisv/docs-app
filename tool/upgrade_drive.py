@@ -183,10 +183,16 @@ def main():
     tap(node["cx"], node["cy"])
     node = wait_for(by_text("PXL_upgrade.jpg"), timeout=90, scroll=True, what="photo grid card")
     tap(node["cx"], node["cy"])
-    # The photo's proposal (its name keeps "PXL") must be listed in the
-    # Inbox — an "Accept exists" check would be satisfied by the
-    # seeded txt row alone and prove nothing.
-    wait_for(by_text("PXL"), timeout=60, what="photo proposal in Inbox")
+    # The photo's proposal must be listed in the Inbox — an "Accept
+    # exists" check would be satisfied by the seeded txt row alone
+    # and prove nothing. The v0.1.6 pipeline renames the photo on
+    # ingest: the proposal is "Other_Undated.jpg" (run 51709236650's
+    # timeout dump), so "PXL" never appears — wait for the pending
+    # row whose name ends in .jpg instead.
+    wait_for(
+        lambda ns: next((n for n in ns if n["text"].endswith(".jpg")), None),
+        timeout=60, what="photo proposal in Inbox",
+    )
     print("upgrade drive: seeded (PDF accepted, photo + txt pending)")
 
 
