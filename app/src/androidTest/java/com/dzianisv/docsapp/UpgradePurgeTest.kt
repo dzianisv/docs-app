@@ -94,7 +94,12 @@ class UpgradePurgeTest {
             composeRule.onNodeWithText("Explorer").performClick()
             try {
                 composeRule.waitUntil(timeoutMillis = 30_000) {
-                    composeRule.onAllNodesWithText("UpgradeContract", substring = true)
+                    // The accepted row carries its BUILT name, not the
+                    // device file name: the v0.1.6 pipeline proposed
+                    // "Other_Undated.pdf" for the contract PDF and the
+                    // driver accepted that row (its own dump in run
+                    // 51710862698 proves the name).
+                    composeRule.onAllNodesWithText("Other_Undated", substring = true)
                         .fetchSemanticsNodes().isNotEmpty()
                 }
             } catch (e: Throwable) {

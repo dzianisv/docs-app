@@ -93,7 +93,11 @@ class SmokeTest {
         screenshot(context, "04-done")
 
         // ---- Sign it: draw a signature on the pad, stamp the document ----
-        composeRule.onNodeWithText("Sign").assertIsDisplayed().performClick()
+        // Two accepted docs can share the Explorer (AuditFixesTest
+        // accepts one too, and the DB is shared across classes):
+        // "Sign" then matches several nodes. Ours is the newest
+        // accepted doc — Explorer sorts createdAt DESC, so index 0.
+        composeRule.onAllNodesWithText("Sign")[0].assertIsDisplayed().performClick()
         composeRule.waitUntil(timeoutMillis = 30_000) {
             composeRule.onAllNodesWithText("Draw signature").fetchSemanticsNodes().isNotEmpty()
         }
