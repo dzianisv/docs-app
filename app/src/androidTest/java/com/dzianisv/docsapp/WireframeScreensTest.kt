@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -172,7 +173,9 @@ class WireframeScreensTest {
                 composeRule.waitUntil(timeoutMillis = 30_000) {
                     val found = composeRule.onAllNodesWithTag("search_count", useUnmergedTree = true)
                         .fetchSemanticsNodes().isNotEmpty()
-                    if (!found) composeRule.onRoot().performTouchInput { swipeDown() }
+                    if (!found) composeRule.onRoot().performTouchInput {
+                    swipe(Offset(center.x, size.height * 0.25f), Offset(center.x, size.height * 0.75f), 400)
+                }
                     found
                 }
             } catch (e: Throwable) {
