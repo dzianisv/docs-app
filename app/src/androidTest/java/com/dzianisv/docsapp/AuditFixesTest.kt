@@ -160,18 +160,28 @@ class AuditFixesTest {
             // items — their tags never enter the semantics tree. Two
             // runs (v0.1.13, f353f8f4) timed out on the bare wait even
             // with the unmerged tree. Scroll while waiting.
-            composeRule.waitUntil(timeoutMillis = 30_000) {
-                val found = composeRule.onAllNodesWithTag("low_confidence_$lowId", useUnmergedTree = true)
-                    .fetchSemanticsNodes().isNotEmpty()
-                if (!found) {
-                    val rs = composeRule.onRoot().fetchSemanticsNode().size
-                    composeRule.onRoot().performTouchInput {
-                        down(Offset(rs.width / 2f, rs.height * 0.75f))
-                        moveBy(Offset(rs.width / 2f, rs.height * 0.25f), 400)
-                        up()
+            // Scroll with UiDevice (OS-level swipe — the compose
+            // touch-injection swipe did not move the list in run
+            // 51709236650). On timeout, dump the unmerged tree and
+            // photograph the screen: three runs have now failed this
+            // wait, so the next failure must carry its own evidence.
+            try {
+                composeRule.waitUntil(timeoutMillis = 30_000) {
+                    val found = composeRule.onAllNodesWithTag("low_confidence_$lowId", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                    if (!found) {
+                        val device = androidx.test.uiautomator.UiDevice.getInstance(instrumentation)
+                        device.swipe(
+                            device.displayWidth / 2, (device.displayHeight * 0.75f).toInt(),
+                            device.displayWidth / 2, (device.displayHeight * 0.25f).toInt(), 12
+                        )
                     }
+                    found
                 }
-                found
+            } catch (e: Throwable) {
+                composeRule.onRoot(useUnmergedTree = true).printToLog("AUDITFAIL")
+                screenshot(context, "21-FAILED-inbox-state")
+                throw e
             }
             composeRule.onNodeWithTag("low_confidence_$lowId", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("manual_$lowId", useUnmergedTree = true).assertIsDisplayed()
