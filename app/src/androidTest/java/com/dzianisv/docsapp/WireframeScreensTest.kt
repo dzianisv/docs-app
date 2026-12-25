@@ -158,12 +158,18 @@ class WireframeScreensTest {
             // visibility (v0.1.12's first run failed the bare assert
             // with "not displayed" and left no evidence — dump the
             // tree if it ever happens again).
+            // The count line's Text is a child of a ListItem, which
+            // merges its descendants — the tag only exists in the
+            // UNMERGED tree (same defect class as the inbox badge,
+            // a1b4eb2f; the merged-text wait in v0.1.13 timed out).
             composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithText("results · searched OCR text", substring = true)
+                composeRule.onAllNodesWithTag("search_count", useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty()
             }
             screenshot(context, "11-search-snippet")
             try {
+                composeRule.onNodeWithTag("search_count", useUnmergedTree = true)
+                    .performScrollTo().assertIsDisplayed()
                 composeRule.onNodeWithText("results · searched OCR text", substring = true)
                     .assertIsDisplayed()
             } catch (e: Throwable) {

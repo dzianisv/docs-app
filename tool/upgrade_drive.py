@@ -142,7 +142,15 @@ def main():
     tap(node["cx"], node["cy"])
 
     def accept_for_contract(ns):
-        anchors = [n for n in ns if "UpgradeContract" in n["text"]]
+        # The v0.1.6 pipeline renames the tapped PDF in the Inbox: the
+        # pending row shows the PROPOSED name ("Other_Undated.pdf"),
+        # not the file name "UpgradeContract.pdf" — the v0.1.13 run
+        # timed out waiting for an anchor that never appears. The PDF
+        # row is the pending item whose name ends in .pdf (the seeded
+        # txt row ends in .txt).
+        anchors = [n for n in ns if n["text"].endswith(".pdf")]
+        if not anchors:
+            anchors = [n for n in ns if "UpgradeContract" in n["text"]]
         accepts = [n for n in ns if n["desc"] == "Accept"]
         if not anchors or not accepts:
             return None

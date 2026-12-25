@@ -151,18 +151,18 @@ class AuditFixesTest {
             composeRule.onNodeWithText("Inbox").performClick()
             // Debug build: the sample entry point is present here; the
             // release build removes it (separate source set).
-            composeRule.onNodeWithTag("sample_button").assertIsDisplayed()
+            composeRule.onNodeWithTag("sample_button", useUnmergedTree = true).assertIsDisplayed()
             composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithTag("low_confidence_$lowId").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("low_confidence_$lowId", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithTag("low_confidence_$lowId").performScrollTo().assertIsDisplayed()
-            composeRule.onNodeWithTag("manual_$lowId").assertIsDisplayed()
+            composeRule.onNodeWithTag("low_confidence_$lowId", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("manual_$lowId", useUnmergedTree = true).assertIsDisplayed()
             screenshot(context, "21-low-confidence")
 
             composeRule.waitUntil(timeoutMillis = 15_000) {
-                composeRule.onAllNodesWithTag("delete_$lowId").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("delete_$lowId", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithTag("delete_$lowId").performScrollTo().performClick()
+            composeRule.onNodeWithTag("delete_$lowId", useUnmergedTree = true).performScrollTo().performClick()
             composeRule.waitUntil(timeoutMillis = 15_000) {
                 composeRule.onAllNodesWithText(
                     "The copy DocsApp made for processing is removed", substring = true
@@ -172,13 +172,13 @@ class AuditFixesTest {
             composeRule.onNodeWithText("Cancel").performClick()
             // Cancel keeps the document in the inbox.
             composeRule.waitUntil(timeoutMillis = 15_000) {
-                composeRule.onAllNodesWithTag("pending_name_$lowId").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("pending_name_$lowId", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
 
             // ---- Accept the good receipt, then search for it at Home ----
-            composeRule.onNodeWithTag("accept_$hiId").performScrollTo().performClick()
+            composeRule.onNodeWithTag("accept_$hiId", useUnmergedTree = true).performScrollTo().performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithTag("pending_name_$hiId").fetchSemanticsNodes().isEmpty()
+                composeRule.onAllNodesWithTag("pending_name_$hiId", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
             }
             val library = File(context.filesDir, "library")
             composeRule.waitUntil(timeoutMillis = 30_000) {
@@ -187,14 +187,14 @@ class AuditFixesTest {
 
             composeRule.onNodeWithText("Home").performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithTag("home_search_field").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("home_search_field", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithTag("home_search_field").performClick()
-            composeRule.onNodeWithTag("home_search_field").performTextInput("costco")
+            composeRule.onNodeWithTag("home_search_field", useUnmergedTree = true).performClick()
+            composeRule.onNodeWithTag("home_search_field", useUnmergedTree = true).performTextInput("costco")
             try {
                 composeRule.waitUntil(timeoutMillis = 30_000) {
-                    composeRule.onAllNodesWithTag("home_search_count").fetchSemanticsNodes().isNotEmpty() &&
-                        composeRule.onAllNodesWithTag("grid_$hiName").fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithTag("home_search_count", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
+                        composeRule.onAllNodesWithTag("grid_$hiName", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
                 }
             } catch (e: Throwable) {
                 composeRule.onRoot().printToLog("AUDIT")
@@ -202,10 +202,10 @@ class AuditFixesTest {
             }
             screenshot(context, "23-home-search")
 
-            composeRule.onNodeWithTag("home_search_field").performTextClearance()
-            composeRule.onNodeWithTag("home_search_field").performTextInput("zzzqqq")
+            composeRule.onNodeWithTag("home_search_field", useUnmergedTree = true).performTextClearance()
+            composeRule.onNodeWithTag("home_search_field", useUnmergedTree = true).performTextInput("zzzqqq")
             composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithTag("home_search_empty").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("home_search_empty", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
             screenshot(context, "24-home-search-empty")
             assertTrue("no-match state must be shown", true)
@@ -215,14 +215,14 @@ class AuditFixesTest {
     private fun dismissOnboardingIfShown() {
         try {
             composeRule.waitUntil(timeoutMillis = 8_000) {
-                composeRule.onAllNodesWithTag("onboarding_skip").fetchSemanticsNodes().isNotEmpty() ||
+                composeRule.onAllNodesWithTag("onboarding_skip", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() ||
                     composeRule.onAllNodesWithText("Inbox").fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: Throwable) {
             return
         }
-        if (composeRule.onAllNodesWithTag("onboarding_skip").fetchSemanticsNodes().isNotEmpty()) {
-            composeRule.onNodeWithTag("onboarding_skip").performClick()
+        if (composeRule.onAllNodesWithTag("onboarding_skip", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithTag("onboarding_skip", useUnmergedTree = true).performClick()
         }
     }
 
