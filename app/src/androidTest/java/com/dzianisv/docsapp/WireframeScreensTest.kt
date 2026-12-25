@@ -173,8 +173,13 @@ class WireframeScreensTest {
                 composeRule.waitUntil(timeoutMillis = 30_000) {
                     val found = composeRule.onAllNodesWithTag("search_count", useUnmergedTree = true)
                         .fetchSemanticsNodes().isNotEmpty()
-                    if (!found) composeRule.onRoot().performTouchInput {
-                    swipe(Offset(center.x, size.height * 0.25f), Offset(center.x, size.height * 0.75f), 400)
+                    if (!found) {
+                    val rs = composeRule.onRoot().fetchSemanticsNode().size
+                    composeRule.onRoot().performTouchInput {
+                        down(Offset(rs.width / 2f, rs.height * 0.75f))
+                        moveBy(Offset(rs.width / 2f, rs.height * 0.75f), 400)
+                        up()
+                    }
                 }
                     found
                 }
