@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSwipeDown
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.printToLog
@@ -162,9 +163,21 @@ class WireframeScreensTest {
             // merges its descendants — the tag only exists in the
             // UNMERGED tree (same defect class as the inbox badge,
             // a1b4eb2f; the merged-text wait in v0.1.13 timed out).
-            composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithTag("search_count", useUnmergedTree = true)
-                    .fetchSemanticsNodes().isNotEmpty()
+            // Same LazyColumn composition trap as the inbox: the
+            // count item can sit outside the composed window (the
+            // result item below it was found while the count item was
+            // not). Scroll back to the top while waiting; on failure
+            // dump the unmerged tree as evidence.
+            try {
+                composeRule.waitUntil(timeoutMillis = 30_000) {
+                    val found = composeRule.onAllNodesWithTag("search_count", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                    if (!found) composeRule.onRoot().performSwipeDown()
+                    found
+                }
+            } catch (e: Throwable) {
+                composeRule.onRoot(useUnmergedTree = true).printToLog("WIREFRAME")
+                throw e
             }
             screenshot(context, "11-search-snippet")
             try {

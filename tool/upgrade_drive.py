@@ -129,12 +129,28 @@ def main():
                     return (want, n)
         return None
 
-    label, node = wait_for(onboarding_pred, timeout=150, what="onboarding button")
-    tap(node["cx"], node["cy"])
-    if label == "Allow access to documents":
-        label, node = wait_for(onboarding_pred, timeout=60, what="onboarding step 2")
-        if label != "Allow access to documents":
+    # Tap whichever onboarding button is on screen, repeatedly, until
+    # the main UI (Home tab) appears. A single tap is not reliable:
+    # run 51705939798 sat on the ready screen ("See my documents"
+    # visible in the timeout dump) for the whole grid wait — the tap
+    # raced the system all-files-access step. If a system settings
+    # page intervenes (no onboarding button, no Home tab), go Back.
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        ns = nodes(dump())
+        if dismiss_anr(ns):
+            time.sleep(2)
+            continue
+        hit = onboarding_pred(ns)
+        if hit is not None:
+            _, node = hit
             tap(node["cx"], node["cy"])
+            time.sleep(3)
+            continue
+        if any(n["text"] == "Home" for n in ns):
+            break
+        adb("shell", "input", "keyevent", "KEYCODE_BACK", check=False)
+        time.sleep(2)
 
     # Grid: tap the PDF -> Inbox -> accept THAT item (the Accept whose
     # row shows the contract name; a seeded txt row may also be listed).

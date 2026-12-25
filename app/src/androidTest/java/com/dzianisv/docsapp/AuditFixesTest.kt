@@ -17,6 +17,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSwipeDown
+import androidx.compose.ui.test.performSwipeUp
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.printToLog
@@ -152,8 +154,17 @@ class AuditFixesTest {
             // Debug build: the sample entry point is present here; the
             // release build removes it (separate source set).
             composeRule.onNodeWithTag("sample_button", useUnmergedTree = true).assertIsDisplayed()
+            // The pending item is BELOW the fold: the inbox header +
+            // "Accept all" + the first (tall) pending item push it off
+            // screen, and a LazyColumn does not compose off-screen
+            // items — their tags never enter the semantics tree. Two
+            // runs (v0.1.13, f353f8f4) timed out on the bare wait even
+            // with the unmerged tree. Scroll while waiting.
             composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithTag("low_confidence_$lowId", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                val found = composeRule.onAllNodesWithTag("low_confidence_$lowId", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+                if (!found) composeRule.onRoot().performSwipeUp()
+                found
             }
             composeRule.onNodeWithTag("low_confidence_$lowId", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("manual_$lowId", useUnmergedTree = true).assertIsDisplayed()
@@ -176,6 +187,12 @@ class AuditFixesTest {
             }
 
             // ---- Accept the good receipt, then search for it at Home ----
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                val found = composeRule.onAllNodesWithTag("accept_$hiId", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+                if (!found) composeRule.onRoot().performSwipeDown()
+                found
+            }
             composeRule.onNodeWithTag("accept_$hiId", useUnmergedTree = true).performScrollTo().performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 composeRule.onAllNodesWithTag("pending_name_$hiId", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
