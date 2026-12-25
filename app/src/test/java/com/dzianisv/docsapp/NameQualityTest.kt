@@ -15,7 +15,7 @@ import org.junit.Test
  * "issuer" was OCR of a status bar ("9:59" + icon glyphs read as the
  * single letters M G M). Symbol soup must never become a name part.
  */
-class RuleExtractorTest {
+class NameQualityTest {
 
     @Test
     fun nameQualityRejectsSymbolSoup() {
