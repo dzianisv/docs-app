@@ -17,8 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSwipeDown
-import androidx.compose.ui.test.performSwipeUp
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.printToLog
@@ -163,7 +162,7 @@ class AuditFixesTest {
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 val found = composeRule.onAllNodesWithTag("low_confidence_$lowId", useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty()
-                if (!found) composeRule.onRoot().performSwipeUp()
+                if (!found) composeRule.onRoot().performTouchInput { swipeUp() }
                 found
             }
             composeRule.onNodeWithTag("low_confidence_$lowId", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
@@ -190,7 +189,7 @@ class AuditFixesTest {
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 val found = composeRule.onAllNodesWithTag("accept_$hiId", useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty()
-                if (!found) composeRule.onRoot().performSwipeDown()
+                if (!found) composeRule.onRoot().performTouchInput { swipeDown() }
                 found
             }
             composeRule.onNodeWithTag("accept_$hiId", useUnmergedTree = true).performScrollTo().performClick()

@@ -18,7 +18,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSwipeDown
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.printToLog
@@ -172,7 +172,7 @@ class WireframeScreensTest {
                 composeRule.waitUntil(timeoutMillis = 30_000) {
                     val found = composeRule.onAllNodesWithTag("search_count", useUnmergedTree = true)
                         .fetchSemanticsNodes().isNotEmpty()
-                    if (!found) composeRule.onRoot().performSwipeDown()
+                    if (!found) composeRule.onRoot().performTouchInput { swipeDown() }
                     found
                 }
             } catch (e: Throwable) {
