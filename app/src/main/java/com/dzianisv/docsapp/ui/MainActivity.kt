@@ -273,7 +273,7 @@ fun DocsAppApp(vm: AppViewModel) {
 /**
  * File types the Import pickers offer (v0.1.12): everything the app can
  * name and index — images and PDFs, plus the Office/ODF/RTF/EPUB
- * document set. Before, only image/* + PDF were offered, so a .docx on
+ * document set. Before, only images + PDF were offered, so a .docx on
  * the phone could be discovered but never imported by hand.
  */
 private val IMPORT_MIMES = arrayOf(
