@@ -103,7 +103,13 @@ class AuditFixesTest {
                     localPath = lowFile.absolutePath,
                     sha256 = "audit-low-0001",
                     confidence = 0.25,
-                    source = DocEntity.SOURCE_IMPORT
+                    source = DocEntity.SOURCE_IMPORT,
+                    // pending() sorts createdAt DESC: make the low doc
+                    // the FIRST pending row so it is composed on screen
+                    // (the tall first item + header otherwise push it
+                    // out of the LazyColumn's composed window — three
+                    // runs timed out waiting for its tag).
+                    createdAt = 2_000L
                 )
             )
             val hiId = db.dao().insert(
@@ -120,7 +126,8 @@ class AuditFixesTest {
                     localPath = hiFile.absolutePath,
                     sha256 = "audit-hi-0002",
                     confidence = 1.0,
-                    source = DocEntity.SOURCE_IMPORT
+                    source = DocEntity.SOURCE_IMPORT,
+                    createdAt = 1_000L
                 )
             )
             lowId to hiId
@@ -204,20 +211,24 @@ class AuditFixesTest {
             }
 
             // ---- Accept the good receipt, then search for it at Home ----
+            // Accept it through "Accept all 95%+" (header, always
+            // composed): the hi doc is the only >=95% proposal, and
+            // its own accept button sits in the second tall pending
+            // item — outside the composed window (same trap as the
+            // low-confidence wait).
             composeRule.waitUntil(timeoutMillis = 30_000) {
-                val found = composeRule.onAllNodesWithTag("accept_$hiId", useUnmergedTree = true)
+                val found = composeRule.onAllNodesWithTag("accept_all", useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty()
                 if (!found) {
-                    val rs = composeRule.onRoot().fetchSemanticsNode().size
-                    composeRule.onRoot().performTouchInput {
-                        down(Offset(rs.width / 2f, rs.height * 0.75f))
-                        moveBy(Offset(rs.width / 2f, rs.height * 0.75f), 400)
-                        up()
-                    }
+                    val device = androidx.test.uiautomator.UiDevice.getInstance(instrumentation)
+                    device.swipe(
+                        device.displayWidth / 2, (device.displayHeight * 0.25f).toInt(),
+                        device.displayWidth / 2, (device.displayHeight * 0.75f).toInt(), 12
+                    )
                 }
                 found
             }
-            composeRule.onNodeWithTag("accept_$hiId", useUnmergedTree = true).performScrollTo().performClick()
+            composeRule.onNodeWithTag("accept_all", useUnmergedTree = true).performScrollTo().performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 composeRule.onAllNodesWithTag("pending_name_$hiId", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
             }
