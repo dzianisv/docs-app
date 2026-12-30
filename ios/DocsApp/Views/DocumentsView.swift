@@ -167,16 +167,6 @@ struct DocumentsView: View {
                     .foregroundStyle(.black)
             }
             .accessibilityIdentifier("layout-toggle")
-            Button { showImporter = true } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "photo.on.rectangle.angled")
-                    Text("Import")
-                }
-                .font(Hand.font(15))
-                .lineLimit(1)
-            }
-            .buttonStyle(PenButtonStyle())
-            .accessibilityIdentifier("import-button")
         }
     }
 
@@ -227,8 +217,25 @@ struct DocumentsView: View {
 
     @ViewBuilder
     private var librarySection: some View {
-        Text("Library (\(filteredAccepted.count))")
-            .font(Hand.font(20))
+        HStack {
+            Text("Library (\(filteredAccepted.count))")
+                .font(Hand.font(20))
+            Spacer()
+            // Import lives on the Documents tab, labeled, one tap —
+            // on the Library header row, because Sort + Category +
+            // toggle + Import provably do not fit one controls line
+            // at phone width (clipped in the first capture round).
+            Button { showImporter = true } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "photo.on.rectangle.angled")
+                    Text("Import")
+                }
+                .font(Hand.font(15))
+                .lineLimit(1)
+            }
+            .buttonStyle(PenButtonStyle())
+            .accessibilityIdentifier("import-button")
+        }
         if gridMode {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 14) {
                 ForEach(filteredAccepted) { item in
