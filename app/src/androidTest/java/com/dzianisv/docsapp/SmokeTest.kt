@@ -129,9 +129,23 @@ class SmokeTest {
                 composeRule.onAllNodesWithTag("search_count").fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: Throwable) { /* the row wait below is the real gate */ }
+        // v0.1.23: same LazyColumn composition trap WireframeScreensTest
+        // solves for search_count — the searching branch keeps the list's
+        // earlier scroll position, so the result row can sit above the
+        // composed window and never compose. Swipe back toward the top
+        // on each failed check (finger moves down = content scrolls up).
         composeRule.waitUntil(timeoutMillis = 30_000) {
-            composeRule.onAllNodesWithTag("explorer_item_$sampleId")
+            val found = composeRule.onAllNodesWithTag("explorer_item_$sampleId")
                 .fetchSemanticsNodes().isNotEmpty()
+            if (!found) {
+                val rs = composeRule.onRoot().fetchSemanticsNode().size
+                composeRule.onRoot().performTouchInput {
+                    down(androidx.compose.ui.geometry.Offset(rs.width / 2f, rs.height * 0.75f))
+                    moveBy(androidx.compose.ui.geometry.Offset(rs.width / 2f, rs.height * 0.75f), 400)
+                    up()
+                }
+            }
+            found
         }
         composeRule.onNodeWithTag("explorer_item_$sampleId").performClick()
         composeRule.waitUntil(timeoutMillis = 30_000) {
