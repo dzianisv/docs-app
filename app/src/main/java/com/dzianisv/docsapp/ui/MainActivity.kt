@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -79,6 +81,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -713,13 +716,27 @@ fun DocumentsScreen(
                     IconButton(onClick = { listMode = true }, modifier = Modifier.testTag("home_view_list")) {
                         Icon(Icons.Filled.ViewList, contentDescription = "List view")
                     }
-                    OutlinedButton(
+                    // v0.1.23: primitive chip, NOT an OutlinedButton —
+                    // the Material3 button rendered as an empty stadium
+                    // outline (v0.1.21) / empty circle (v0.1.22) in this
+                    // spot: its content measured zero while every other
+                    // button in the app rendered fine. A plain Surface +
+                    // clickable + Row has no button internals to lose.
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = PaperWhite,
                         border = SketchBorder,
-                        onClick = { pickLauncher.launch(IMPORT_MIMES) },
-                        modifier = Modifier.height(40.dp).testTag("home_import_button")
+                        modifier = Modifier.height(40.dp)
+                            .clickable { pickLauncher.launch(IMPORT_MIMES) }
+                            .testTag("home_import_button")
                     ) {
-                        Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text("Import", Modifier.padding(start = 4.dp))
+                        Row(
+                            Modifier.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Import", Modifier.padding(start = 4.dp))
+                        }
                     }
                 }
             }
