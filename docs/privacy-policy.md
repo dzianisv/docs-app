@@ -31,8 +31,7 @@ is AI naming (below), which you can turn off.**
 - **AI naming (the DocsApp AI service, on by default, can be turned
   off).** To suggest a better category and file name, DocsApp sends a
   document's recognized text to our naming service — a stateless
-  relay operated by Vibe Technologies, LLC and hosted on Google
-  Cloud (Firebase Cloud Functions) — which forwards it to
+  relay operated by Vibe Technologies, LLC — which forwards it to
   Google's Gemini API and returns the suggestion. The relay keeps no
   copy: it does not store or log document text, and neither do we.
   The transfer to Google is governed by Google's API terms and

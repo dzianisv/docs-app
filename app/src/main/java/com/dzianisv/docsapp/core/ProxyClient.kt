@@ -7,41 +7,37 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * The DocsApp LLM proxy (app-builder §13): a Firebase Cloud Function
- * (2nd gen, project gen-lang-client-0368579749) that holds the Gemini
- * API key server-side in Secret Manager. The app ships NO Gemini key —
+ * The DocsApp LLM proxy (app-builder §13): a Cloudflare Worker that
+ * holds the Gemini API key server-side. The app ships NO Gemini key —
  * only the proxy URL and a shared app token (a speed bump that keeps
  * casual callers off the endpoint; it is not the provider key and
  * leaking it costs nothing but a token rotation).
- *
- * History: v0.1.17 called a Cloudflare Worker; Den ordered the move to
- * Firebase on 2026-12-29 and v0.1.18 switched the endpoint. The Worker
- * is abandoned, not deleted.
  *
  * Revocation contract: if the server-side key is revoked, the proxy
  * answers 401/403 and the app falls back to on-device rules and shows
  * the "AI naming is unavailable — update DocsApp" prompt
  * (GeminiClient.RefineResult.KeyRejected on this route).
+ *
+ * History: v0.1.18 briefly pointed at a Firebase Cloud Function
+ * (Den's order), but Firebase needs a billing account that was never
+ * approved, so it never deployed. Den's final call (2026-12-29):
+ * "Use cloudflare if it is better / whatever works best" - v0.1.19
+ * restored this Worker endpoint and its app token. The Firebase
+ * source stays in proxy/firebase/ as an unused alternative.
  */
 object AiProxy {
-    const val DEFAULT_URL = "https://us-central1-gen-lang-client-0368579749.cloudfunctions.net/docsapp"
+    const val DEFAULT_URL = "https://docsapp-llm-proxy.vibetech-webagent.workers.dev"
     const val PLAY_URL = "https://play.google.com/store/apps/details?id=com.dzianisv.docsapp"
 
     // App token, XOR-masked so it does not sit in the dex as a plain
     // string. Generated per release line; the matching value is the
-    // function's APP_TOKEN env var (source copy: Bitwarden SM
-    // shared_infra DOCSAPP_FIREBASE_APP_TOKEN).
+    // Worker's APP_TOKEN secret (source copy: Bitwarden SM shared_infra
+    // DOCSAPP_PROXY_APP_TOKEN).
     private val MASK = byteArrayOf(
-        55, -66, 47, 31, 49, 94, 93, -46,
-        -50, -5, 17, -60, 61, 64, -53, 31
+        -81, -86, -51, 58, -20, -8, 92, 48, -86, 122, 49, -81, -26, -93, -111, -3
     )
     private val DATA = byteArrayOf(
-        99, -13, 68, 85, 99, 59, 9, -102,
-        -121, -82, 100, -67, 88, 12, -103, 108,
-        118, -13, 66, 74, 89, 21, 110, -85,
-        -70, -70, 71, -122, 126, 46, -5, 91,
-        117, -33, 118, 69, 69, 25, 48, -103,
-        -65, -106, 107, -13, 121, 15, -84, 81
+        -101, -100, -82, 3, -38, -103, 61, 83, -99, 24, 3, -103, -128, -102, -93, -50, -53, -99, -2, 8, -119, -99, 63, 8, -109, 31, 83, -54, -44, -63, -90, -104, -50, -52, -5, 12, -43, -64, 105, 86, -102, 78, 4, -105, -47, -111, -93, -53, -105, -99, -82, 12, -120, -99, 61, 7, -104, 67, 87, -102, -45, -112, -95, -56
     )
 
     fun appToken(): String {

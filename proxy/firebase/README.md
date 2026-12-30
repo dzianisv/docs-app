@@ -1,4 +1,12 @@
-# DocsApp LLM proxy — Firebase Cloud Function (supersedes the Cloudflare Worker)
+# DocsApp LLM proxy — Firebase Cloud Function (unused alternative)
+
+> **SUPERSEDED BY DECISION (2026-12-29) - UNUSED.** This function
+> was never deployed: Firebase requires a billing account that was
+> never approved. Den's final call kept the Cloudflare Worker, and
+> v0.1.19 restored the Worker endpoint in the app. This code stays
+> in the repo as an unused alternative. The text below is the
+> original v0.1.18-era description.
+
 
 Den's order 2026-12-29: "Use firebase on vibeteaichnologies@gmail.com".
 `proxy/worker.js` (Cloudflare) is abandoned as the transport — kept in

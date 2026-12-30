@@ -1,10 +1,13 @@
-# DocsApp LLM proxy (app-builder §13) — SUPERSEDED by Firebase
+# DocsApp LLM proxy (app-builder §13) - Cloudflare Worker (LIVE)
 
-> **2026-12-29: Den ordered the proxy moved to Firebase**
-> ("Use firebase on vibeteaichnologies@gmail.com"). The live proxy is
-> now the Cloud Function in `proxy/firebase/`; the app switched its
-> endpoint in v0.1.18. This Worker is abandoned (not deleted) and no
-> longer receives app traffic. The description below is history.
+> **2026-12-29 (final decision): this Worker is the live proxy.**
+> A Firebase port was built the same day and v0.1.18 pointed the app
+> at it, but Firebase requires a billing account that was never
+> approved, so the function never deployed. Den's final call: "Use
+> cloudflare if it is better / whatever works best" - v0.1.19
+> restored this Worker's endpoint and app token. The Firebase source
+> stays in `proxy/firebase/` as an unused alternative (superseded by
+> this decision, not deleted).
 
 Cloudflare Worker that holds the Gemini API key server-side so the
 shipped DocsApp binary never carries a permanent provider key.

@@ -29,13 +29,13 @@ microphone, or sensor permissions.
 
 | # | Destination | Trigger | Data sent | Declaration |
 |---|---|---|---|---|
-| 1 | DocsApp LLM proxy (`us-central1-gen-lang-client-0368579749.cloudfunctions.net/docsapp`, a Firebase Cloud Function (2nd gen) on Google Cloud operated by Vibe Technologies, LLC; moved from a Cloudflare Worker to Firebase on 2026-12-29) → forwarded by the proxy to Google Gemini API | A document is processed and AI naming is on (Settings "DocsApp AI service", default ON, user can turn OFF) and the user has NOT entered their own Gemini key | The document's OCR text (may contain names, amounts, issuers — whatever the document says) and the current file name | **Collected: Yes. Shared: No** (the proxy is the developer's own stateless relay — it stores and logs nothing; Google acts as a service provider processing on the developer's behalf, §12.13). Category: *Other info*. Purpose: *App functionality*. Optional: Yes — the user can turn the AI service off in Settings; on-device rules then do all naming |
+| 1 | DocsApp LLM proxy (`docsapp-llm-proxy.vibetech-webagent.workers.dev`, a Cloudflare Worker operated by Vibe Technologies, LLC) → forwarded by the proxy to Google Gemini API | A document is processed and AI naming is on (Settings "DocsApp AI service", default ON, user can turn OFF) and the user has NOT entered their own Gemini key | The document's OCR text (may contain names, amounts, issuers — whatever the document says) and the current file name | **Collected: Yes. Shared: No** (the proxy is the developer's own stateless relay — it stores and logs nothing; Google acts as a service provider processing on the developer's behalf, §12.13). Category: *Other info*. Purpose: *App functionality*. Optional: Yes — the user can turn the AI service off in Settings; on-device rules then do all naming |
 | 2 | Google Gemini API (`generativelanguage.googleapis.com`) | ONLY when the user enters their own Gemini API key in Settings and a document is processed | The document's OCR text (same as above) | **Collected: Yes. Shared: No** (transfer to a service provider acting on the user's behalf, §12.13). Category: *Other info*. Purpose: *App functionality*. Optional: Yes — user-triggered, only with the user's own key |
 | 3 | Google Play services (ML Kit document scanner + text recognition) | Scanning / OCR | No user data — models download to the device; recognition is on-device | Not collected (no app data leaves to us; GMS is a system component) |
 
 Nothing else. No analytics, no ads, no crash SDKs, no accounts. The
 only developer-operated endpoint is the stateless AI proxy in row 1
-(source: `proxy/firebase/functions/index.js` in this repo — it forwards the request to
+(source: `proxy/worker.js` in this repo — it forwards the request to
 Gemini and returns the answer; request/response bodies are never
 logged or stored). Dependency list: Compose, Room, DataStore,
 DocumentFile, coroutines, ML Kit document scanner + text
