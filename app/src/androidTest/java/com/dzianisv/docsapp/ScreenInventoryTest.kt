@@ -183,7 +183,7 @@ class ScreenInventoryTest {
             try {
                 composeRule.onNodeWithTag("category_dropdown_$pendingId").performScrollTo()
             } catch (e: Throwable) { /* already in view */ }
-            composeRule.waitUntil(timeoutMillis = 15_000) { tagExists("pending_name_$pendingId") }
+            scrollUntilTag("pending_name_$pendingId", device, 30_000)
             screenshot(context, "61-review-dropdown")
             // Open the drop-down menu itself — proof it is a drop-down.
             composeRule.onNodeWithTag("category_dropdown_$pendingId").performClick()
