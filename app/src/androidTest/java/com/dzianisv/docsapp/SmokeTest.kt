@@ -124,6 +124,11 @@ class SmokeTest {
         assertTrue("sample doc must be in the accepted index", sampleId != null)
         composeRule.onNodeWithTag("search_field").performClick()
         composeRule.onNodeWithTag("search_field").performTextInput("Receipt")
+        try {
+            composeRule.waitUntil(timeoutMillis = 15_000) {
+                composeRule.onAllNodesWithTag("search_count").fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: Throwable) { /* the row wait below is the real gate */ }
         composeRule.waitUntil(timeoutMillis = 30_000) {
             composeRule.onAllNodesWithTag("explorer_item_$sampleId")
                 .fetchSemanticsNodes().isNotEmpty()
