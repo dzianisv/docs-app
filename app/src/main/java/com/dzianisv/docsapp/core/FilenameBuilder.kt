@@ -19,6 +19,10 @@ object Categories {
 object FilenameBuilder {
     const val MAX_LENGTH = 80
 
+    /** No single slug token may exceed this (v0.1.16): a name part is a
+     *  word or a short name, never a 25-char OCR string. */
+    const val MAX_TOKEN_LENGTH = 16
+
     fun slug(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
         val cleaned = raw.trim()
@@ -26,9 +30,11 @@ object FilenameBuilder {
             .replace(Regex("-+"), "-")
             .trim('-')
         if (cleaned.isEmpty()) return ""
-        // Capitalize the first letter of each dash-separated word, keep the rest.
+        // Capitalize the first letter of each dash-separated word, keep
+        // the rest; cap every token at MAX_TOKEN_LENGTH chars.
         return cleaned.split("-").joinToString("-") { word ->
-            word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            word.take(MAX_TOKEN_LENGTH)
+                .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
         }
     }
 

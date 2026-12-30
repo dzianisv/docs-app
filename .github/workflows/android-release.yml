@@ -64,12 +64,15 @@ jobs:
       - name: Audit launcher icon in the built APK (v0.1.16)
         run: |
           # v0.1.15 shipped with NO custom icon (default Android icon
-          # on-device). The manifest must reference @mipmap/ic_launcher
-          # and the hand-drawn mark must be inside the APK.
+          # on-device). NOTE: release builds shorten resource paths
+          # (badging shows icon='res/BW.xml'), so audit via badging +
+          # the resources table, never via unzip file names.
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
           grep -q 'android:icon' /tmp/manifest-tree.txt
-          unzip -l app/build/outputs/apk/release/app-release.apk | grep -q 'mipmap-xxxhdpi' 
-          unzip -l app/build/outputs/apk/release/app-release.apk | grep -q 'ic_launcher'
-          echo "Launcher icon present in shipped APK"
+          grep -Eq "application: label='DocsApp' icon='res/[^']+'" /tmp/badging.txt
+          "$AAPT2" dump resources app/build/outputs/apk/release/app-release.apk | grep -q 'mipmap/ic_launcher'
+          echo "Launcher icon present in shipped APK:"
+          grep "application:" /tmp/badging.txt
       - uses: softprops/action-gh-release@v2
         with:
           name: DocsApp ${{ github.ref_name }}

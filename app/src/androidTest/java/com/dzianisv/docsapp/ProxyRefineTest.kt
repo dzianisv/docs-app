@@ -24,6 +24,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.dzianisv.docsapp.ui.MainActivity
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,6 +61,7 @@ class ProxyRefineTest {
     /** Minimal HTTP stub for the proxy contract. */
     private class StubProxy {
         @Volatile var keyDead = false
+        val hits = java.util.concurrent.atomic.AtomicInteger(0)
         @Volatile private var running = true
         private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
         val baseUrl: String = "http://127.0.0.1:${server.localPort}"
@@ -78,6 +80,7 @@ class ProxyRefineTest {
 
         private fun handle(socket: Socket) {
             try {
+                hits.incrementAndGet()
                 socket.soTimeout = 10_000
                 val input = socket.getInputStream()
                 val headerBuf = StringBuilder()
@@ -132,13 +135,22 @@ class ProxyRefineTest {
             launchWithShare(context, receiptA, stub.baseUrl).use {
                 dismissOnboardingIfShown()
                 composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Inbox") }
-                composeRule.onNodeWithText("Inbox").performClick()
-                try {
-                    composeRule.waitUntil(timeoutMillis = 120_000) { textExists("StubCorp") }
-                } catch (e: Throwable) {
-                    composeRule.onRoot().printToLog("PROXY")
-                    throw AssertionError("proxy-refined proposal (StubCorp) never appeared in Inbox", e)
+                // Data-level proof first (visibility-independent): the
+                // index holds a proposal whose name came from the stub.
+                // The Inbox LazyColumn only composes the visible window
+                // and other suite classes leave pending docs behind, so
+                // a plain text wait can miss an item below the fold —
+                // the failure mode of the first version of this test.
+                val refined = awaitPendingDoc(context) {
+                    it.filename.contains("StubCorp")
                 }
+                assertTrue(
+                    "stub proxy was never called (hits=${stub.hits.get()})",
+                    stub.hits.get() >= 1
+                )
+                assertTrue("proxy-refined proposal missing from the index", refined != null)
+                composeRule.onNodeWithText("Inbox").performClick()
+                swipeSearch("StubCorp", 60_000)
                 screenshot(context, "50-proxy-refined-inbox")
             }
 
@@ -148,15 +160,15 @@ class ProxyRefineTest {
             launchWithShare(context, receiptB, stub.baseUrl).use {
                 dismissOnboardingIfShown()
                 composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Home") }
-                // The doc is still processed on rules (a proposal with
-                // the OCR'd store name appears)…
-                composeRule.onNodeWithText("Inbox").performClick()
-                try {
-                    composeRule.waitUntil(timeoutMillis = 120_000) { textExists("Corner-Store") }
-                } catch (e: Throwable) {
-                    composeRule.onRoot().printToLog("PROXY")
-                    throw AssertionError("rules-fallback proposal never appeared after key death", e)
+                // The doc is still processed on rules (its proposal is
+                // named from the OCR text, not by the dead proxy)…
+                val fallback = awaitPendingDoc(context) {
+                    it.ocrText.contains("CORNER STORE", ignoreCase = true) &&
+                        !it.filename.contains("StubCorp")
                 }
+                assertTrue("rules-fallback proposal missing after key death", fallback != null)
+                composeRule.onNodeWithText("Inbox").performClick()
+                swipeSearch("Corner-Store", 60_000)
                 // …and Home carries the update prompt.
                 composeRule.onNodeWithText("Home").performClick()
                 try {
@@ -175,6 +187,61 @@ class ProxyRefineTest {
         } finally {
             stub.close()
         }
+    }
+
+    /** Poll the index (Room, target context — the AuditFixesTest
+     *  pattern) until a pending doc matches, or the deadline passes. */
+    private fun awaitPendingDoc(
+        context: Context,
+        timeoutMillis: Long = 120_000,
+        match: (com.dzianisv.docsapp.data.DocEntity) -> Boolean
+    ): com.dzianisv.docsapp.data.DocEntity? {
+        val db = androidx.room.Room.databaseBuilder(
+            context, com.dzianisv.docsapp.data.DocDatabase::class.java, "docs.db"
+        ).addMigrations(com.dzianisv.docsapp.data.DocDatabase.MIGRATION_2_3)
+            .fallbackToDestructiveMigration(true).build()
+        try {
+            val deadline = System.currentTimeMillis() + timeoutMillis
+            while (System.currentTimeMillis() < deadline) {
+                val pending = kotlinx.coroutines.runBlocking {
+                    db.dao().pending().first()
+                }
+                pending.firstOrNull(match)?.let { return it }
+                Thread.sleep(2_000)
+            }
+            return null
+        } finally {
+            db.close()
+        }
+    }
+
+    /** Scroll-search the current list for a text, AutoPipelineTest
+     *  style: OS-level swipes, back to the top each cycle. */
+    private fun swipeSearch(text: String, timeoutMillis: Long) {
+        val device = androidx.test.uiautomator.UiDevice.getInstance(
+            InstrumentationRegistry.getInstrumentation()
+        )
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        while (System.currentTimeMillis() < deadline) {
+            repeat(4) {
+                device.swipe(
+                    device.displayWidth / 2, (device.displayHeight * 0.3f).toInt(),
+                    device.displayWidth / 2, (device.displayHeight * 0.75f).toInt(), 12
+                )
+            }
+            var steps = 0
+            while (System.currentTimeMillis() < deadline && steps < 10) {
+                if (textExists(text)) return
+                device.swipe(
+                    device.displayWidth / 2, (device.displayHeight * 0.75f).toInt(),
+                    device.displayWidth / 2, (device.displayHeight * 0.3f).toInt(), 12
+                )
+                Thread.sleep(400)
+                steps++
+            }
+        }
+        composeRule.onRoot().printToLog("PROXY")
+        throw AssertionError("text '$text' not found in list after scrolling")
     }
 
     private fun launchWithShare(context: Context, uri: Uri, proxyUrl: String): ActivityScenario<MainActivity> {

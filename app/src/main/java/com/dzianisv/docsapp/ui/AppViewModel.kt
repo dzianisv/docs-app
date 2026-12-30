@@ -466,7 +466,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 issuer = null,
                 amount = null,
                 desc = base.takeIf {
-                    com.dzianisv.docsapp.core.NameQuality.isMeaningful(it)
+                    com.dzianisv.docsapp.core.NameQuality.isUsable(it)
                 },
                 confidence = 0.3
             )
@@ -492,10 +492,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     GeminiClient.RefineResult.Failed -> Unit
                 }
             } else if (settings.aiServiceEnabled.first()) {
+                // DEBUG builds (the instrumented suite) never call the
+                // live proxy unless a test explicitly points them at a
+                // stub via the override — CI results stay deterministic
+                // and the production key's quota is not spent by tests.
                 val base = proxyBaseUrlOverride?.takeIf { it.isNotBlank() }
-                    ?: settings.proxyBaseUrl.first()
-                        .ifBlank { com.dzianisv.docsapp.core.AiProxy.DEFAULT_URL }
-                when (val r = com.dzianisv.docsapp.core.ProxyClient.refine(base, ocrText, originalName)) {
+                    ?: settings.proxyBaseUrl.first().ifBlank {
+                        if (com.dzianisv.docsapp.BuildConfig.DEBUG) ""
+                        else com.dzianisv.docsapp.core.AiProxy.DEFAULT_URL
+                    }
+                when (val r = if (base.isBlank()) {
+                    GeminiClient.RefineResult.Failed
+                } else {
+                    com.dzianisv.docsapp.core.ProxyClient.refine(base, ocrText, originalName)
+                }) {
                     is GeminiClient.RefineResult.Ok -> {
                         refinedDoc = r.doc
                         settings.setProxyKeyDead(false)
@@ -513,10 +523,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // symbol soup either. If both name parts were dropped,
                 // the refinement is not trusted: cap the confidence.
                 val issuer = refined.issuer?.takeIf {
-                    com.dzianisv.docsapp.core.NameQuality.isMeaningful(it)
+                    com.dzianisv.docsapp.core.NameQuality.isUsable(it)
                 }
                 val desc = refined.desc?.takeIf {
-                    com.dzianisv.docsapp.core.NameQuality.isMeaningful(it)
+                    com.dzianisv.docsapp.core.NameQuality.isUsable(it)
                 }
                 val dropped = (refined.issuer != null && issuer == null) ||
                     (refined.desc != null && desc == null)
@@ -527,6 +537,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     else refined.confidence
                 )
             }
+        }
+        // Central name-quality gate (v0.1.16): whatever the source —
+        // rules, filename stem, or AI — a gibberish part never reaches
+        // the proposed name. Den's phone showed
+        // "ID_Undated_Meimihhckhmhehtp_000-MAMH9CTMEAHKAJD.pdf": OCR
+        // garbage tokens that pass the symbol check but are random
+        // strings. Drop them; when nothing meaningful remains (no
+        // issuer, desc, amount or date), propose the clean fallback —
+        // the original file stem, cleaned, when IT is usable, else
+        // plain "Document" — and cap the confidence so the proposal
+        // carries the "this name is a guess" state.
+        run {
+            val gatedIssuer = extracted.issuer?.takeIf {
+                com.dzianisv.docsapp.core.NameQuality.isUsable(it)
+            }
+            val gatedDesc = extracted.desc?.takeIf {
+                com.dzianisv.docsapp.core.NameQuality.isUsable(it)
+            }
+            val droppedPart = (extracted.issuer != null && gatedIssuer == null) ||
+                (extracted.desc != null && gatedDesc == null)
+            var fallbackDesc = gatedDesc
+            if (gatedIssuer == null && gatedDesc == null &&
+                extracted.amount == null && extracted.isoDate == null
+            ) {
+                val stem = originalName?.substringBeforeLast('.', originalName)
+                val stemSlug = com.dzianisv.docsapp.core.FilenameBuilder.slug(
+                    stem?.takeIf { com.dzianisv.docsapp.core.NameQuality.isUsable(it) }
+                )
+                fallbackDesc = stemSlug.split("-").filter { it.isNotEmpty() }
+                    .take(3).joinToString("-").ifEmpty { "Document" }
+            }
+            extracted = extracted.copy(
+                issuer = gatedIssuer,
+                desc = fallbackDesc,
+                confidence = if (droppedPart) minOf(extracted.confidence, 0.35)
+                else extracted.confidence
+            )
         }
         val sha = withContext(Dispatchers.IO) { sha256(local) }
         // Duplicate state (wireframe screen 11): the same file content is

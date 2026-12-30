@@ -34,6 +34,50 @@ object NameQuality {
             token.takeWhile { it.isLetter() }.length >= 3
         }
     }
+
+    /**
+     * Gibberish gate (v0.1.16): a part can pass [isMeaningful] and still
+     * be an OCR-garbled random string — Den's phone showed the proposal
+     * "ID_Undated_Meimihhckhmhehtp_000-MAMH9CTMEAHKAJD.pdf", where both
+     * name parts are random character strings that happen to be mostly
+     * letters. A token looks random when any of these hold:
+     *  - 7+ letters with a run of 5+ consonants ("Meimihhckhmhehtp");
+     *  - 7+ letters with almost no vowels (vowel ratio < 0.18);
+     *  - hash-like: 10+ chars mixing digits with a long all-uppercase
+     *    letter run ("MAMH9CTMEAHKAJD").
+     * Trade-off, accepted (same class as the isMeaningful trade-off):
+     * an occasional consonant-heavy real name (a Slavic surname) is
+     * dropped and the document gets the clean fallback name instead —
+     * a wrong-but-clean name beats letter soup, and the user can
+     * always rename.
+     */
+    fun isGibberish(raw: String?): Boolean {
+        if (raw.isNullOrBlank()) return false
+        return raw.split(Regex("[^A-Za-z0-9]+")).any { token -> tokenLooksRandom(token) }
+    }
+
+    private fun tokenLooksRandom(token: String): Boolean {
+        val letters = token.filter { it.isLetter() }
+        if (letters.length >= 7) {
+            val vowels = letters.count { it.lowercaseChar() in "aeiou" }
+            if (vowels * 100 < letters.length * 18) return true
+            var run = 0
+            for (c in letters) {
+                run = if (c.lowercaseChar() in "aeiou") 0 else run + 1
+                if (run >= 5) return true
+            }
+        }
+        val hasDigit = token.any { it.isDigit() }
+        if (hasDigit && token.length >= 10 && letters.length >= 8 &&
+            letters.all { it.isUpperCase() }
+        ) {
+            return true
+        }
+        return false
+    }
+
+    /** A name part is usable only when it is meaningful AND not gibberish. */
+    fun isUsable(raw: String?): Boolean = isMeaningful(raw) && !isGibberish(raw)
 }
 
 /**
@@ -128,7 +172,8 @@ object RuleExtractor {
             if (letters >= 3 && line.length <= 40 && !line.any { it == '$' }) {
                 val cleaned = line.replace(Regex("[^A-Za-z0-9 &.'-]"), " ").trim()
                 // v0.1.12: symbol soup ("9 59 M G M") is not an issuer.
-                if (cleaned.isNotEmpty() && NameQuality.isMeaningful(cleaned)) {
+                // v0.1.16: neither is a random character string.
+                if (cleaned.isNotEmpty() && NameQuality.isUsable(cleaned)) {
                     return cleaned.split(Regex("\\s+")).joinToString(" ") { w ->
                         if (w.length > 1 && w.all { it.isUpperCase() || !it.isLetter() }) {
                             w.lowercase().replaceFirstChar { it.uppercase() }
@@ -150,7 +195,7 @@ object RuleExtractor {
                 skip.none { up.startsWith(it) } && extractDate(line) == null
             ) {
                 val cleaned = line.replace(Regex("[^A-Za-z0-9 ]"), "").trim()
-                if (cleaned.isNotEmpty() && NameQuality.isMeaningful(cleaned)) return cleaned
+                if (cleaned.isNotEmpty() && NameQuality.isUsable(cleaned)) return cleaned
             }
         }
         return when (category) {

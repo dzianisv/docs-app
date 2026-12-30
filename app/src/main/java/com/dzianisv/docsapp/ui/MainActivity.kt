@@ -51,7 +51,10 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -412,7 +415,7 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntit
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntity) -> Unit) {
     val thumbnail by produceState<Bitmap?>(initialValue = null, doc.id) {
@@ -426,7 +429,9 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, o
     // pipeline barely trusts it. Say so plainly and offer the same way
     // out as the could-not-read state, instead of presenting a junk
     // name as a normal proposal (Den's "Other_Undated_9-59-M-G-M_…").
-    val lowConfidence = !unreadable && isImage && doc.confidence < 0.40
+    // v0.1.16: not just images — Den's gibberish proposal was a PDF at
+    // 25% and showed no guess state at all.
+    val lowConfidence = !unreadable && doc.confidence < 0.40
     var confirmDelete by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         ListItem(
@@ -526,21 +531,39 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, o
                 modifier = Modifier.testTag("edit_name_${doc.id}")
             ) { Text("Edit name") }
         }
-        // Category chips WRAP (v0.1.12): a LazyRow here could rest
-        // scrolled with the first chip clipped at the screen edge —
-        // Den's phone screenshot showed exactly that (a chip cut in
-        // half at the left edge). A FlowRow cannot clip: every
-        // category is on screen, like the wireframe's flex-wrap chips.
-        FlowRow(Modifier.padding(horizontal = 16.dp)) {
-            Categories.ALL.forEach { category ->
-                FilterChip(
-                    selected = doc.category == category,
-                    onClick = { vm.setCategory(doc, category) },
-                    label = { Text(category) },
-                    colors = sketchChipColors(),
-                    border = sketchChipBorder(),
-                    modifier = Modifier.padding(end = 4.dp)
-                )
+        // Category picker = ONE drop-down (v0.1.16, Den: "Poor design.
+        // We have use drop-down box."): the 15-chip grid ate four rows
+        // under every proposal. A single selector row shows the current
+        // category; the menu lists the rest.
+        var categoryExpanded by remember(doc.id) { mutableStateOf(false) }
+        ExposedDropdownMenuBox(
+            expanded = categoryExpanded,
+            onExpandedChange = { categoryExpanded = it },
+            modifier = Modifier.padding(horizontal = 16.dp)
+        ) {
+            OutlinedTextField(
+                value = doc.category,
+                onValueChange = {},
+                readOnly = true,
+                label = { Text("Category") },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
+                modifier = Modifier.menuAnchor().fillMaxWidth()
+                    .testTag("category_dropdown_${doc.id}")
+            )
+            ExposedDropdownMenu(
+                expanded = categoryExpanded,
+                onDismissRequest = { categoryExpanded = false }
+            ) {
+                Categories.ALL.forEach { category ->
+                    DropdownMenuItem(
+                        text = { Text(category) },
+                        onClick = {
+                            vm.setCategory(doc, category)
+                            categoryExpanded = false
+                        },
+                        modifier = Modifier.testTag("category_option_$category")
+                    )
+                }
             }
         }
     }
@@ -1953,18 +1976,37 @@ fun EditNameScreen(vm: AppViewModel, doc: DocEntity, onBack: () -> Unit) {
                 modifier = Modifier.padding(vertical = 8.dp).testTag("edit_validity")
             )
             Text("CATEGORY", style = MaterialTheme.typography.labelLarge)
-            // Wrapping chips (v0.1.12) — same anti-clipping fix as the
-            // Inbox: every category visible, none cut at a screen edge.
-            FlowRow(Modifier.padding(vertical = 4.dp)) {
-                Categories.ALL.forEach { cat ->
-                    FilterChip(
-                        selected = category == cat,
-                        onClick = { category = cat; manualName = null },
-                        label = { Text(cat) },
-                        colors = sketchChipColors(),
-                        border = sketchChipBorder(),
-                        modifier = Modifier.padding(end = 4.dp).testTag("edit_category_$cat")
-                    )
+            // Drop-down, not chips (v0.1.16 — same fix as the Inbox):
+            // one row showing the current category.
+            var categoryExpanded by remember(doc.id) { mutableStateOf(false) }
+            ExposedDropdownMenuBox(
+                expanded = categoryExpanded,
+                onExpandedChange = { categoryExpanded = it },
+                modifier = Modifier.padding(vertical = 4.dp)
+            ) {
+                OutlinedTextField(
+                    value = category,
+                    onValueChange = {},
+                    readOnly = true,
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
+                    modifier = Modifier.menuAnchor().fillMaxWidth()
+                        .testTag("edit_category_dropdown")
+                )
+                ExposedDropdownMenu(
+                    expanded = categoryExpanded,
+                    onDismissRequest = { categoryExpanded = false }
+                ) {
+                    Categories.ALL.forEach { cat ->
+                        DropdownMenuItem(
+                            text = { Text(cat) },
+                            onClick = {
+                                category = cat
+                                manualName = null
+                                categoryExpanded = false
+                            },
+                            modifier = Modifier.testTag("edit_category_$cat")
+                        )
+                    }
                 }
             }
             Text("FIELDS", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))

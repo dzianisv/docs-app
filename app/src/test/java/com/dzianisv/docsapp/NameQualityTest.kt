@@ -62,6 +62,50 @@ class NameQualityTest {
     }
 
     @Test
+    fun gibberishTokensAreDetected() {
+        // Den's real proposal parts (v0.1.15, his phone):
+        // "ID_Undated_Meimihhckhmhehtp_000-MAMH9CTMEAHKAJD.pdf"
+        assertTrue(NameQuality.isGibberish("Meimihhckhmhehtp"))
+        assertTrue(NameQuality.isGibberish("000-MAMH9CTMEAHKAJD"))
+        assertTrue(NameQuality.isGibberish("MAMH9CTMEAHKAJD"))
+        assertTrue(NameQuality.isGibberish("xkcdqwzxjkl"))
+        // Real words and names are not gibberish.
+        assertFalse(NameQuality.isGibberish("Costco Wholesale"))
+        assertFalse(NameQuality.isGibberish("Schwarzenegger"))
+        assertFalse(NameQuality.isGibberish("Northwind"))
+        assertFalse(NameQuality.isGibberish("Invoice 1042"))
+        assertFalse(NameQuality.isGibberish(null))
+        assertFalse(NameQuality.isGibberish(""))
+    }
+
+    @Test
+    fun gibberishOnlyTextYieldsNoNameParts() {
+        val extracted = RuleExtractor.extract("Meimihhckhmhehtp\n000 MAMH9CTMEAHKAJD\nxkcdqwzxjkl")
+        assertNull(extracted.issuer)
+        assertNull(extracted.desc)
+        val name = FilenameBuilder.build(
+            extracted.category, extracted.isoDate, extracted.issuer,
+            extracted.amount, extracted.desc, "pdf", seed = "x"
+        )
+        assertFalse(name.contains("Meimihhckhmhehtp"))
+        assertFalse(name.contains("MAMH9CTMEAHKAJD"))
+    }
+
+    @Test
+    fun slugTokensAreCappedAt16Chars() {
+        val name = FilenameBuilder.build(
+            "Receipt", "2026-12-01",
+            "AVeryLongIssuerNameThatGoesOnForever",
+            "12.00", "AnExtremelyLongDescriptionTokenHere", "pdf", seed = "x"
+        )
+        val tokens = name.removeSuffix(".pdf").split("_", "-")
+        assertTrue(
+            "every token ≤ 16 chars in $name: $tokens",
+            tokens.all { it.length <= FilenameBuilder.MAX_TOKEN_LENGTH }
+        )
+    }
+
+    @Test
     fun costcoReceiptStillExtracts() {
         val text = "COSTCO WHOLESALE\n123 Main Street\nGroceries 12.99\nTOTAL \$124.50"
         val extracted = RuleExtractor.extract(text)
