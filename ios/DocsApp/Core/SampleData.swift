@@ -6,6 +6,7 @@ import UIKit
 /// counterpart of Android's `SampleEntry`/`SampleReceipt`. Seeded
 /// only when the app is launched with `-seedSample`; wiped with
 /// `-resetStore`. Never compiled into release builds.
+@MainActor
 enum SampleData {
 
     static func wipe(store: LibraryStore) {
