@@ -1,12 +1,14 @@
 name: Publish to Google Play Store
 
-# DocsApp Play autopublish — PARKED, DO NOT DISPATCH YET (Den's
-# fix-first order, 2026-12-29): the app issues are fixed and verified
-# first (v0.1.14 lane); publishing resumes on Den's explicit go.
-# Prepared ahead so the publish is one dispatch when the go lands.
+# DocsApp Play autopublish — UN-PARKED AND FIRED 2026-12-29 on Den's
+# explicit publish go for v0.1.15 (the fix gate was satisfied first:
+# v0.1.15 shipped green — release + smoke + upgrade jobs green,
+# pipeline proof screenshots embedded). First firing: workflow_dispatch
+# with tag=v0.1.15 by the DocsApp publish run, 2026-12-29.
 # This workflow is dispatch-only on purpose — the workflow_run
-# auto-trigger (fire on every Android Release) gets added at publish
-# time, not before, so no tag can reach Play by accident.
+# auto-trigger (fire on every Android Release) gets added only after
+# the first production publication, so no tag reaches Play by accident
+# before then.
 #
 # Mirrors the ReVid (h264-converter) setup: push tag v* -> Android
 # Release builds APK + AAB and publishes the GitHub release -> this
