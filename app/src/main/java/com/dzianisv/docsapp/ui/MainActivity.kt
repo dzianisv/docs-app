@@ -532,53 +532,50 @@ fun DocumentsScreen(
         }
     }
 
-    LazyColumn(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize()) {
         if (proxyKeyDead) {
-            item {
-                // AI revocation state (v0.1.16, app-builder §13): the
-                // proxy's server-side key is dead. Naming keeps working
-                // on-device; this prompt is non-blocking and links to
-                // the store listing, because the fix arrives as an app
-                // update (or a server-side key rotation, which clears
-                // this state on the next successful refinement).
-                Column(
-                    Modifier
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .testTag("ai_update_prompt")
-                ) {
-                    ListItem(
-                        headlineContent = { Text("AI naming is unavailable") },
-                        supportingContent = {
-                            Text("Documents are still named on this phone. Update DocsApp to restore AI naming.")
-                        }
-                    )
-                    Button(
-                        onClick = {
-                            try {
-                                context.startActivity(
-                                    Intent(
-                                        Intent.ACTION_VIEW,
-                                        Uri.parse(com.dzianisv.docsapp.core.AiProxy.PLAY_URL)
-                                    )
+            // AI revocation state (v0.1.16, app-builder §13): the
+            // proxy's server-side key is dead. Naming keeps working
+            // on-device; this prompt is non-blocking and links to
+            // the store listing, because the fix arrives as an app
+            // update (or a server-side key rotation, which clears
+            // this state on the next successful refinement).
+            Column(
+                Modifier
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("ai_update_prompt")
+            ) {
+                ListItem(
+                    headlineContent = { Text("AI naming is unavailable") },
+                    supportingContent = {
+                        Text("Documents are still named on this phone. Update DocsApp to restore AI naming.")
+                    }
+                )
+                Button(
+                    onClick = {
+                        try {
+                            context.startActivity(
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse(com.dzianisv.docsapp.core.AiProxy.PLAY_URL)
                                 )
-                            } catch (e: Exception) { /* no browser — prompt stays visible */ }
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("ai_update_button")
-                    ) { Text("Update DocsApp") }
-                }
+                            )
+                        } catch (e: Exception) { /* no browser — prompt stays visible */ }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("ai_update_button")
+                ) { Text("Update DocsApp") }
             }
         }
-        item {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                label = { Text("Search all docs — text, issuer, amount") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                    .testTag("search_field")
-            )
-        }
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            label = { Text("Search all docs — text, issuer, amount") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .testTag("search_field")
+        )
+        LazyColumn(Modifier.weight(1f)) {
         if (searching) {
             item {
                 // Wireframe frame 4: the count line says what was searched.
@@ -719,9 +716,9 @@ fun DocumentsScreen(
                     OutlinedButton(
                         border = SketchBorder,
                         onClick = { pickLauncher.launch(IMPORT_MIMES) },
-                        modifier = Modifier.testTag("home_import_button")
+                        modifier = Modifier.height(40.dp).testTag("home_import_button")
                     ) {
-                        Icon(Icons.Filled.Image, contentDescription = null)
+                        Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                         Text("Import", Modifier.padding(start = 4.dp))
                     }
                 }
@@ -914,6 +911,7 @@ fun DocumentsScreen(
                 }
             }
         }
+    }
     }
     // Long-press delete (PRD: the grid carries a delete option;
     // wireframe states frame: delete is always confirmed). An indexed
