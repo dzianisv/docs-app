@@ -77,7 +77,7 @@ class AutoPipelineTest {
         seedInvoiceDocx(context)
         val receiptUri = seedReceiptPng(context)
 
-        ActivityScenario.launch(MainActivity::class.java).use {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             dismissOnboardingIfShown()
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 textExists("Inbox")
@@ -85,13 +85,22 @@ class AutoPipelineTest {
 
             // Share the scanned receipt in (its entry path), then never
             // touch a document again — everything else is the queue.
+            // Delivered FROM the running activity, in the same task:
+            // the first version used the application context +
+            // NEW_TASK, which destroyed the scenario activity and its
+            // compose hierarchy (run 52668982477) — a harness defect,
+            // while the pipeline itself processed the whole corpus in
+            // the background (see that run's SmokeTest logcat).
             val share = Intent(Intent.ACTION_SEND).apply {
                 type = "image/png"
                 putExtra(Intent.EXTRA_STREAM, receiptUri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 setClassName(context.packageName, "com.dzianisv.docsapp.ui.MainActivity")
             }
-            context.startActivity(share)
+            scenario.onActivity { activity -> activity.startActivity(share) }
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                textExists("Inbox")
+            }
 
             // ---- Inbox: all three proposals, produced automatically ----
             composeRule.onNodeWithText("Inbox").performClick()
