@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.dzianisv.docsapp.ui.MainActivity
@@ -129,24 +130,14 @@ class SmokeTest {
                 composeRule.onAllNodesWithTag("search_count").fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: Throwable) { /* the row wait below is the real gate */ }
-        // v0.1.23: same LazyColumn composition trap WireframeScreensTest
-        // solves for search_count — the searching branch keeps the list's
-        // earlier scroll position, so the result row can sit above the
-        // composed window and never compose. Swipe back toward the top
-        // on each failed check (finger moves down = content scrolls up).
-        composeRule.waitUntil(timeoutMillis = 30_000) {
-            val found = composeRule.onAllNodesWithTag("explorer_item_$sampleId")
-                .fetchSemanticsNodes().isNotEmpty()
-            if (!found) {
-                val rs = composeRule.onRoot().fetchSemanticsNode().size
-                composeRule.onRoot().performTouchInput {
-                    down(androidx.compose.ui.geometry.Offset(rs.width / 2f, rs.height * 0.75f))
-                    moveBy(androidx.compose.ui.geometry.Offset(rs.width / 2f, rs.height * 0.75f), 400)
-                    up()
-                }
-            }
-            found
-        }
+        // v0.1.24: scroll the documents grid itself until the sample's
+        // result row exists — same performScrollToNode pattern
+        // AuditFixesTest uses; it scrolls either direction and stops
+        // when the node is composed.
+        composeRule.onNodeWithTag("home_grid")
+            .performScrollToNode(
+                androidx.compose.ui.test.hasTestTag("explorer_item_$sampleId")
+            )
         composeRule.onNodeWithTag("explorer_item_$sampleId").performClick()
         composeRule.waitUntil(timeoutMillis = 30_000) {
             composeRule.onAllNodesWithTag("view_sign").fetchSemanticsNodes().isNotEmpty()

@@ -18,6 +18,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -578,7 +579,7 @@ fun DocumentsScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                 .testTag("search_field")
         )
-        LazyColumn(Modifier.weight(1f)) {
+        LazyColumn(Modifier.weight(1f).testTag("home_grid")) {
         if (searching) {
             item {
                 // Wireframe frame 4: the count line says what was searched.
@@ -659,7 +660,8 @@ fun DocumentsScreen(
                     Box {
                         TextButton(
                             onClick = { sortMenuOpen = true },
-                            modifier = Modifier.testTag("sort_dropdown")
+                            modifier = Modifier.testTag("sort_dropdown"),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
                         ) {
                             Text("Sort: ${listOf("Date", "Name", "Amount")[sortMode]} ▾")
                         }
@@ -687,7 +689,8 @@ fun DocumentsScreen(
                     Box {
                         TextButton(
                             onClick = { categoryMenuOpen = true },
-                            modifier = Modifier.testTag("filter_category_dropdown")
+                            modifier = Modifier.testTag("filter_category_dropdown"),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
                         ) {
                             Text("Category: ${categoryFilter ?: "All"} ▾")
                         }
@@ -710,10 +713,10 @@ fun DocumentsScreen(
                         }
                     }
                     androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { listMode = false }, modifier = Modifier.testTag("home_view_grid")) {
+                    IconButton(onClick = { listMode = false }, modifier = Modifier.size(40.dp).testTag("home_view_grid")) {
                         Icon(Icons.Filled.GridView, contentDescription = "Grid view")
                     }
-                    IconButton(onClick = { listMode = true }, modifier = Modifier.testTag("home_view_list")) {
+                    IconButton(onClick = { listMode = true }, modifier = Modifier.size(40.dp).testTag("home_view_list")) {
                         Icon(Icons.Filled.ViewList, contentDescription = "List view")
                     }
                     // v0.1.23: primitive chip, NOT an OutlinedButton —
