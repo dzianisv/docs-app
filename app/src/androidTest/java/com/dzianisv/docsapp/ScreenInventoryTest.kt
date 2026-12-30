@@ -31,6 +31,7 @@ import com.dzianisv.docsapp.data.DocEntity
 import com.dzianisv.docsapp.ui.AppViewModel
 import com.dzianisv.docsapp.ui.MainActivity
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -261,15 +262,21 @@ class ScreenInventoryTest {
             screenshot(context, "63-settings-documents")
             swipeUp(device)
             screenshot(context, "64-settings-scroll")
-            scrollUntilTag("gemini_key_field", device, 30_000)
-            try {
-                composeRule.onNodeWithTag("gemini_key_field").performScrollTo()
-            } catch (e: Throwable) { /* already in view */ }
-            screenshot(context, "65-settings-gemini-key")
+            // v0.1.20: Settings has NO Gemini-key section any more —
+            // the AI service switch is the only AI control. The key
+            // field sat directly above the switch, so once the switch
+            // is scrolled into view the field would be composed too
+            // if it still existed.
             scrollUntilTag("ai_service_switch", device, 30_000)
             try {
                 composeRule.onNodeWithTag("ai_service_switch").performScrollTo()
             } catch (e: Throwable) { /* already in view */ }
+            assertFalse(
+                "gemini_key_field must not exist in Settings (removed in v0.1.20)",
+                tagExists("gemini_key_field")
+            )
+            screenshot(context, "65-settings-ai-service")
+            swipeUp(device)
             screenshot(context, "66-settings-ai-folder")
 
             // Pad from Settings if the sign flow did not show it

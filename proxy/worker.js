@@ -22,7 +22,7 @@
 //   503 {error:"not_configured"}  — GEMINI_API_KEY not set yet
 //   502 {error:"bad_upstream"}    — Gemini answered unparseably
 
-const MODEL = "gemini-2.5-flash-lite";
+const MODEL = "gemini-3.5-flash-lite";
 const CATEGORIES = [
   "Receipt", "Invoice", "Contract", "Fine", "Gift-Certificate", "Ticket",
   "Insurance", "Tax", "Medical", "Warranty", "ID", "Letter",

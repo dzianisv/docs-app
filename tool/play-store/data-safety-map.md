@@ -8,10 +8,15 @@ Re-verify against the shipped AAB's merged manifest before submitting
 (the publish lane owns that check).
 
 **Updated 2026-12-29 for v0.1.16 (app-builder §13):** the app no longer
-needs the user to supply a Gemini key for AI naming. AI naming now runs
-through the developer-operated LLM proxy (row 1 below) by default, with
-the user's own key (row 2) as an opt-in bypass. The app ships NO
-provider key; the proxy holds it server-side.
+needs the user to supply a Gemini key for AI naming. AI naming runs
+through the developer-operated LLM proxy (row 1 below). The app ships
+NO provider key; the proxy holds it server-side.
+
+**Updated 2026-12-29 for v0.1.20:** the user's-own-Gemini-key option
+was removed from Settings and the code entirely (Den's order — it
+confused users once the proxy existed). The proxy route (row 1) is
+now the ONLY AI-naming route; the former row 2 (direct to Google with
+the user's own key) no longer exists.
 
 ## Permissions in the app manifest
 
@@ -29,9 +34,8 @@ microphone, or sensor permissions.
 
 | # | Destination | Trigger | Data sent | Declaration |
 |---|---|---|---|---|
-| 1 | DocsApp LLM proxy (`docsapp-llm-proxy.vibetech-webagent.workers.dev`, a Cloudflare Worker operated by Vibe Technologies, LLC) → forwarded by the proxy to Google Gemini API | A document is processed and AI naming is on (Settings "DocsApp AI service", default ON, user can turn OFF) and the user has NOT entered their own Gemini key | The document's OCR text (may contain names, amounts, issuers — whatever the document says) and the current file name | **Collected: Yes. Shared: No** (the proxy is the developer's own stateless relay — it stores and logs nothing; Google acts as a service provider processing on the developer's behalf, §12.13). Category: *Other info*. Purpose: *App functionality*. Optional: Yes — the user can turn the AI service off in Settings; on-device rules then do all naming |
-| 2 | Google Gemini API (`generativelanguage.googleapis.com`) | ONLY when the user enters their own Gemini API key in Settings and a document is processed | The document's OCR text (same as above) | **Collected: Yes. Shared: No** (transfer to a service provider acting on the user's behalf, §12.13). Category: *Other info*. Purpose: *App functionality*. Optional: Yes — user-triggered, only with the user's own key |
-| 3 | Google Play services (ML Kit document scanner + text recognition) | Scanning / OCR | No user data — models download to the device; recognition is on-device | Not collected (no app data leaves to us; GMS is a system component) |
+| 1 | DocsApp LLM proxy (`docsapp-llm-proxy.vibetech-webagent.workers.dev`, a Cloudflare Worker operated by Vibe Technologies, LLC) → forwarded by the proxy to Google Gemini API | A document is processed and AI naming is on (Settings "DocsApp AI service", default ON, user can turn OFF) | The document's OCR text (may contain names, amounts, issuers — whatever the document says) and the current file name | **Collected: Yes. Shared: No** (the proxy is the developer's own stateless relay — it stores and logs nothing; Google acts as a service provider processing on the developer's behalf, §12.13). Category: *Other info*. Purpose: *App functionality*. Optional: Yes — the user can turn the AI service off in Settings; on-device rules then do all naming |
+| 2 | Google Play services (ML Kit document scanner + text recognition) | Scanning / OCR | No user data — models download to the device; recognition is on-device | Not collected (no app data leaves to us; GMS is a system component) |
 
 Nothing else. No analytics, no ads, no crash SDKs, no accounts. The
 only developer-operated endpoint is the stateless AI proxy in row 1
@@ -43,8 +47,8 @@ recognition — nothing else in `app/build.gradle.kts`.
 
 ## Data safety form answers (draft, ready to enter)
 
-- Does the app collect or share user data? **Yes — collects, does not share** (rows 1–2 only).
-- Data types collected: **Other info** (document text, AI-naming routes only).
+- Does the app collect or share user data? **Yes — collects, does not share** (row 1 only).
+- Data types collected: **Other info** (document text, the AI-naming route only).
 - Collected for: **App functionality**. Not used for tracking, advertising or analytics.
 - Data encrypted in transit: **Yes** (HTTPS).
 - Account creation: **None** — no account, so no account-deletion URL; in-app data is removed by uninstalling.

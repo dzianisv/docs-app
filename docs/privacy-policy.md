@@ -38,11 +38,6 @@ is AI naming (below), which you can turn off.**
   privacy policy. **You can turn AI naming off** in Settings
   ("DocsApp AI service"): document text then never leaves your phone
   for naming, and on-device rules do all the naming instead.
-- **Your own Gemini key (optional).** If you enter your own Google
-  AI Studio (Gemini) API key in Settings, DocsApp sends the
-  recognized text directly to Google's Gemini API with your key,
-  bypassing our naming service. You can remove the key at any time
-  in Settings.
 - **No advertising, no tracking.** DocsApp contains no ads, no
   analytics SDKs, no crash-reporting SDKs and no third-party trackers.
 

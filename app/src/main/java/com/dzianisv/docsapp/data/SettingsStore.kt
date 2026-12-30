@@ -12,21 +12,14 @@ import kotlinx.coroutines.flow.map
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
 class SettingsStore(private val context: Context) {
-    private val geminiKey = stringPreferencesKey("gemini_api_key")
     private val folderKey = stringPreferencesKey("library_folder_uri")
 
-    val geminiApiKey: Flow<String> = context.dataStore.data.map { it[geminiKey] ?: "" }
     val libraryFolderUri: Flow<String?> = context.dataStore.data.map { it[folderKey] }
-
-    suspend fun setGeminiApiKey(value: String) {
-        context.dataStore.edit { it[geminiKey] = value.trim() }
-    }
 
     // ---------------- v0.1.16: LLM proxy (app-builder §13) ----------------
 
     private val proxyUrlKey = stringPreferencesKey("proxy_base_url")
     private val proxyKeyDeadKey = booleanPreferencesKey("proxy_key_dead")
-    private val geminiKeyRejectedKey = booleanPreferencesKey("gemini_key_rejected")
 
     /**
      * Override for the built-in AI proxy base URL; "" = the production
@@ -52,22 +45,14 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[proxyKeyDeadKey] = value }
     }
 
-    /** True when the user's own Gemini key from Settings was rejected. */
-    val geminiKeyRejected: Flow<Boolean> =
-        context.dataStore.data.map { it[geminiKeyRejectedKey] ?: false }
-
-    suspend fun setGeminiKeyRejected(value: Boolean) {
-        context.dataStore.edit { it[geminiKeyRejectedKey] = value }
-    }
-
     private val aiServiceEnabledKey = booleanPreferencesKey("ai_service_enabled")
 
     /**
      * The built-in AI naming service (the LLM proxy), default ON.
      * Turning it off means document text never leaves the phone for
-     * naming: the on-device rule extractor does all naming. (A user's
-     * own Gemini key, when set, is a separate route the user opted
-     * into explicitly.)
+     * naming: the on-device rule extractor does all naming. Since
+     * v0.1.20 this switch is the ONLY AI control in Settings — the
+     * user's-own-Gemini-key configuration was removed entirely.
      */
     val aiServiceEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[aiServiceEnabledKey] ?: true }

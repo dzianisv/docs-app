@@ -49,7 +49,7 @@ WHAT IT DOES
 • Your existing documents, listed automatically: DocsApp shows the document files already on your phone (PDFs, Office files) in one grid, reads them in the background, classifies and indexes them — photos and screenshots are never mixed in
 • Full-text search across every scanned page, with the matching snippet shown for each result
 • Sign documents: draw your signature or use a photo of it, place it on the page, save a signed copy — the original stays untouched
-• AI naming built in — no key to paste, no setup; or bring your own free Gemini key, or turn AI off and let on-device rules do the naming
+• AI naming built in — no key to paste, no setup; or turn AI off and let on-device rules do the naming
 
 PERFECT FOR
 • Receipts and expenses you need at tax time
@@ -61,7 +61,7 @@ DESIGNED LIKE PAPER
 The whole app looks hand-drawn on paper — black ink on white, no ads, no feeds, nothing competing with your documents.
 
 PRIVATE BY DESIGN
-Scanning, OCR and the search index never leave your device, and there is nothing to sign up for. AI naming sends a document's text through our stateless naming relay to Google's Gemini API — the relay stores and logs nothing — and you can turn it off in Settings to keep every byte on your phone. Prefer your own Gemini key? Add it in Settings and the app talks to Google directly.
+Scanning, OCR and the search index never leave your device, and there is nothing to sign up for. AI naming sends a document's text through our stateless naming relay to Google's Gemini API — the relay stores and logs nothing — and you can turn it off in Settings to keep every byte on your phone.
 
 Scan it, name it, find it again. Download DocsApp and clear the paper pile today.
 

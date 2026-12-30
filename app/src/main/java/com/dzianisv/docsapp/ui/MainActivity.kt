@@ -89,7 +89,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.dzianisv.docsapp.core.Categories
@@ -786,8 +785,6 @@ private fun openDoc(context: android.content.Context, doc: DocEntity) {
 
 @Composable
 fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersion: Int) {
-    val key by vm.geminiKey.collectAsState()
-    val geminiKeyRejected by vm.geminiKeyRejected.collectAsState()
     val folder by vm.folderUri.collectAsState()
     val lastScanCount by vm.lastScanCount.collectAsState()
     val purgedPhotos by vm.purgedPhotosCount.collectAsState()
@@ -797,7 +794,6 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
     val failedDocs by vm.failedFound.collectAsState()
     val processingState by vm.processing.collectAsState()
     val context = LocalContext.current
-    var keyText by remember(key) { mutableStateOf(key) }
 
     val folderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -909,32 +905,6 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
             ) { Text("Pick signature image") }
         }
         item {
-            ListItem(
-                headlineContent = { Text("Gemini API key (optional)") },
-                supportingContent = {
-                    Text("AI naming works out of the box via the DocsApp AI service. Paste your own free Google AI Studio key to call Gemini Flash-Lite directly instead. If AI is unavailable, on-device rules are used.")
-                }
-            )
-            if (geminiKeyRejected) {
-                ListItem(
-                    headlineContent = { Text("Your Gemini key was rejected") },
-                    supportingContent = {
-                        Text("Google rejected the key above, so names are being made on-device. Check the key and save it again, or clear it to use the DocsApp AI service.")
-                    },
-                    modifier = Modifier.testTag("settings_key_rejected")
-                )
-            }
-            OutlinedTextField(
-                value = keyText,
-                onValueChange = { keyText = it },
-                label = { Text("API key") },
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth().testTag("gemini_key_field")
-            )
-            Button(
-                onClick = { vm.saveGeminiKey(keyText) },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Save key") }
             val aiServiceEnabled by vm.aiServiceEnabled.collectAsState()
             ListItem(
                 headlineContent = { Text("DocsApp AI service") },

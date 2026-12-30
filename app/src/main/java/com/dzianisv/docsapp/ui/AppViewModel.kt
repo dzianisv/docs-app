@@ -139,8 +139,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _busy.value = false
         }
     }
-    val geminiKey: StateFlow<String> =
-        settings.geminiApiKey.stateIn(viewModelScope, SharingStarted.Eagerly, "")
     val folderUri: StateFlow<String?> =
         settings.libraryFolderUri.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -148,10 +146,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *  the "AI naming is unavailable — update DocsApp" prompt. */
     val proxyKeyDead: StateFlow<Boolean> =
         settings.proxyKeyDead.stateIn(viewModelScope, SharingStarted.Eagerly, false)
-
-    /** v0.1.16: the user's own Gemini key was rejected — Settings says so. */
-    val geminiKeyRejected: StateFlow<Boolean> =
-        settings.geminiKeyRejected.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /** v0.1.16: built-in AI service toggle (Settings). */
     val aiServiceEnabled: StateFlow<Boolean> =
@@ -472,48 +466,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         // AI refinement (v0.1.16, app-builder §13): the app ships no
-        // Gemini key. Default route is the DocsApp LLM proxy, which
-        // holds the key server-side; a user's own key in Settings
-        // bypasses the proxy and talks to Gemini directly. If the
-        // proxy reports its key dead (401/403), naming continues on
-        // the rule extractor and Home shows the update prompt; if the
-        // user's own key is rejected, Settings says to check it.
+        // Gemini key. The only route is the DocsApp LLM proxy, which
+        // holds the key server-side (the user's-own-key direct route
+        // was removed in v0.1.20). If the proxy reports its key dead
+        // (401/403), naming continues on the rule extractor and Home
+        // shows the update prompt.
         var refinedDoc: com.dzianisv.docsapp.core.ExtractedDoc? = null
-        if (ocrText.isNotBlank()) {
-            val userKey = settings.geminiApiKey.first()
-            if (userKey.isNotBlank()) {
-                when (val r = GeminiClient.refineDetailed(userKey, ocrText)) {
-                    is GeminiClient.RefineResult.Ok -> {
-                        refinedDoc = r.doc
-                        settings.setGeminiKeyRejected(false)
-                    }
-                    GeminiClient.RefineResult.KeyRejected ->
-                        settings.setGeminiKeyRejected(true)
-                    GeminiClient.RefineResult.Failed -> Unit
+        if (ocrText.isNotBlank() && settings.aiServiceEnabled.first()) {
+            // DEBUG builds (the instrumented suite) never call the
+            // live proxy unless a test explicitly points them at a
+            // stub via the override — CI results stay deterministic
+            // and the production key's quota is not spent by tests.
+            val base = proxyBaseUrlOverride?.takeIf { it.isNotBlank() }
+                ?: settings.proxyBaseUrl.first().ifBlank {
+                    if (com.dzianisv.docsapp.BuildConfig.DEBUG) ""
+                    else com.dzianisv.docsapp.core.AiProxy.DEFAULT_URL
                 }
-            } else if (settings.aiServiceEnabled.first()) {
-                // DEBUG builds (the instrumented suite) never call the
-                // live proxy unless a test explicitly points them at a
-                // stub via the override — CI results stay deterministic
-                // and the production key's quota is not spent by tests.
-                val base = proxyBaseUrlOverride?.takeIf { it.isNotBlank() }
-                    ?: settings.proxyBaseUrl.first().ifBlank {
-                        if (com.dzianisv.docsapp.BuildConfig.DEBUG) ""
-                        else com.dzianisv.docsapp.core.AiProxy.DEFAULT_URL
-                    }
-                when (val r = if (base.isBlank()) {
-                    GeminiClient.RefineResult.Failed
-                } else {
-                    com.dzianisv.docsapp.core.ProxyClient.refine(base, ocrText, originalName)
-                }) {
-                    is GeminiClient.RefineResult.Ok -> {
-                        refinedDoc = r.doc
-                        settings.setProxyKeyDead(false)
-                    }
-                    GeminiClient.RefineResult.KeyRejected ->
-                        settings.setProxyKeyDead(true)
-                    GeminiClient.RefineResult.Failed -> Unit
+            when (val r = if (base.isBlank()) {
+                GeminiClient.RefineResult.Failed
+            } else {
+                com.dzianisv.docsapp.core.ProxyClient.refine(base, ocrText, originalName)
+            }) {
+                is GeminiClient.RefineResult.Ok -> {
+                    refinedDoc = r.doc
+                    settings.setProxyKeyDead(false)
                 }
+                GeminiClient.RefineResult.KeyRejected ->
+                    settings.setProxyKeyDead(true)
+                GeminiClient.RefineResult.Failed -> Unit
             }
         }
         if (refinedDoc != null) {
@@ -1373,14 +1353,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         out.setPixels(pixels, 0, w, 0, 0, w, h)
         return out
-    }
-
-    fun saveGeminiKey(value: String) {
-        viewModelScope.launch {
-            settings.setGeminiApiKey(value)
-            // A freshly saved key has not been rejected yet.
-            settings.setGeminiKeyRejected(false)
-        }
     }
 
     fun saveFolder(uriString: String?) {

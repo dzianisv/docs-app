@@ -31,7 +31,7 @@
 
 const functions = require("@google-cloud/functions-framework");
 
-const MODEL = "gemini-2.5-flash-lite";
+const MODEL = "gemini-3.5-flash-lite"; // aligned with proxy/worker.js (2026-12-29: Google retired 2.5-flash-lite for new users). NOTE: this Firebase port is an UNUSED alternative - the Cloudflare Worker is the live proxy.
 const CATEGORIES = [
   "Receipt", "Invoice", "Contract", "Fine", "Gift-Certificate", "Ticket",
   "Insurance", "Tax", "Medical", "Warranty", "ID", "Letter",
