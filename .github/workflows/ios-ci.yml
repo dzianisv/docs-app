@@ -37,8 +37,14 @@ jobs:
             -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
             -resultBundlePath TestResults.xcresult \
             CODE_SIGNING_ALLOWED=NO \
-            2>&1 | tee /tmp/xcodebuild.log | tail -40
+            2>&1 | tee /tmp/xcodebuild.log
           test ${PIPESTATUS[0]} -eq 0
+
+      - name: Test result summary
+        if: always()
+        run: |
+          xcrun xcresulttool get test-results summary --path TestResults.xcresult || true
+          xcrun xcresulttool get test-results tests --path TestResults.xcresult || true
 
       - name: Extract screenshots from the result bundle
         if: always()
@@ -70,7 +76,7 @@ jobs:
           ls -la docs/smoke-screenshots-ios/
 
       - name: Commit screenshot inventory
-        if: success()
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
