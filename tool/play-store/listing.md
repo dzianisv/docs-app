@@ -7,14 +7,24 @@ listing back in a fresh edit. The older `fastlane/metadata/android/en-US/`
 files are superseded by this file (ASO pass of 2026-12-24 consolidated
 here 2026-12-29 after a `growth-aso` pass, then the `aso` skill pass).
 
-STATUS 2026-12-29: NOT applied — blocked on the owner gate, not on
-readiness. The publish was fired on Den's go (workflow run 52679483794,
-tag v0.1.15, versionCode 16): every step up to the Play upload passed,
-and the upload failed with "Package not found: com.dzianisv.docsapp" —
-the Play Console app record does not exist yet and the Publisher API
-cannot create it (verified directly: edits.insert -> 404). Once Den
-creates the app record in Play Console, apply this listing in the same
-edit as the internal-track release and verify by readback.
+STATUS 2026-12-29 (21:1x PT, verified by fresh-edit API readback):
+App record exists (created in Console, VIBE TECHNOLOGIES, LLC).
+Publish workflow run 52682047253 landed versionCode 16: internal track
+= 0.1.15 status completed; production track = 0.1.15 status draft —
+both read back live. Listing APPLY attempted via Publisher API: title,
+short and full description staged with `listings.update` and all 8
+images (icon, feature graphic, 6 phone screenshots in bundle order)
+uploaded into edit 01883385313639931031 — but `edits.commit` returns
+403 PERMISSION_DENIED for any edit containing store-listing changes
+(isolated: an empty edit and the workflow's release edits commit fine
+with the same SA). The playstore-deploy SA lacks the "Manage store
+presence" permission FOR THIS APP in Play Console. Live listing today:
+title = "DocsApp – Document Scanner OCR" (set at record creation,
+byte-matches this file); short/full descriptions EMPTY; no images.
+Fix: in Play Console → Users and permissions → grant
+playstore-deploy@ "Manage store presence" for DocsApp (or account-wide),
+then re-run the apply — the staged edit 01883385313639931031 can be
+committed as-is, or restage from this file.
 
 ## Title (30 chars max)
 
