@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.net.Uri
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -30,6 +32,7 @@ import com.dzianisv.docsapp.data.DocDatabase
 import com.dzianisv.docsapp.data.DocEntity
 import com.dzianisv.docsapp.ui.AppViewModel
 import com.dzianisv.docsapp.ui.MainActivity
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -173,7 +176,7 @@ class ScreenInventoryTest {
 
             // ---------- 61 · Inbox: proposal + category drop-down ----------
             composeRule.onNodeWithText("Inbox").performClick()
-            scrollUntilTag("category_dropdown_$pendingId", device, 90_000)
+            scrollListToTag("category_dropdown_$pendingId", inboxItemIndex(pendingId))
             // Land the WHOLE proposal item in the viewport: the name
             // (top of the item) and the drop-down (bottom) must be
             // composed together for this shot. performScrollTo on the
@@ -206,7 +209,7 @@ class ScreenInventoryTest {
             device.pressBack()
 
             // ---------- 73 · Could-not-read state (Inbox) ----------
-            scrollUntilTag("reprocess_$unreadableId", device, 60_000)
+            scrollListToTag("reprocess_$unreadableId", inboxItemIndex(unreadableId))
             try {
                 composeRule.onNodeWithTag("reprocess_$unreadableId").performScrollTo()
             } catch (e: Throwable) { /* already in view */ }
@@ -281,12 +284,12 @@ class ScreenInventoryTest {
             screenshot(context, "63-settings-documents")
             swipeUp(device)
             screenshot(context, "64-settings-scroll")
-            scrollUntilTag("gemini_key_field", device, 30_000)
+            scrollListToTag("gemini_key_field", listOf(2, 3, 1))
             try {
                 composeRule.onNodeWithTag("gemini_key_field").performScrollTo()
             } catch (e: Throwable) { /* already in view */ }
             screenshot(context, "65-settings-gemini-key")
-            scrollUntilTag("ai_service_switch", device, 30_000)
+            scrollListToTag("ai_service_switch", listOf(2, 3))
             try {
                 composeRule.onNodeWithTag("ai_service_switch").performScrollTo()
             } catch (e: Throwable) { /* already in view */ }
@@ -295,9 +298,8 @@ class ScreenInventoryTest {
             // Pad from Settings if the sign flow did not show it
             // (place-signature was captured instead).
             if (!padCaptured) {
-                repeat(5) { swipeDown(device) }
                 try {
-                    scrollUntilTag("draw_signature_button", device, 30_000)
+                    scrollListToTag("draw_signature_button", listOf(1, 0, 2))
                     composeRule.onNodeWithTag("draw_signature_button").performScrollTo()
                     composeRule.onNodeWithTag("draw_signature_button").performClick()
                     composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("signature_pad") }
@@ -368,6 +370,52 @@ class ScreenInventoryTest {
      * swipes (more steps = less fling overshoot); halfway through the
      * budget phase 2 walks back up.
      */
+    /**
+     * Deterministic LazyColumn scroll via the semantics ScrollToIndex
+     * action — no gesture physics. The UiDevice swipe search for
+     * Inbox items alternately found and never found
+     * category_dropdown_10 across runs 52693158136 / 52696703253 /
+     * 52698091127 (identical loops, opposite outcomes), while
+     * ScrollToIndex is exact. Tries the computed index, then its
+     * neighbours, until the tag composes.
+     */
+    private fun scrollListToTag(tag: String, indices: List<Int>, timeoutMillis: Long = 30_000) {
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        for (idx in indices) {
+            try {
+                composeRule.onNode(hasScrollAction()).performScrollToIndex(idx)
+            } catch (e: Throwable) { /* not a lazy list / bad index */ }
+            val until = minOf(deadline, System.currentTimeMillis() + 6_000)
+            while (System.currentTimeMillis() < until) {
+                if (tagExists(tag)) return
+                Thread.sleep(250)
+            }
+            if (tagExists(tag)) return
+        }
+        composeRule.onRoot().printToLog("INVENTORY")
+        throw AssertionError("tag '$tag' never composed after ScrollToIndex $indices")
+    }
+
+    /**
+     * Candidate LazyColumn item indices for a pending doc in the
+     * Inbox: 1 header item + 1 batch-accept item when any proposal
+     * is at least 95% confident + the doc's position in pending()
+     * order (createdAt DESC, the order the Inbox renders).
+     */
+    private fun inboxItemIndex(docId: Long): List<Int> {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.databaseBuilder(ctx, DocDatabase::class.java, "docs.db")
+            .addMigrations(DocDatabase.MIGRATION_2_3)
+            .fallbackToDestructiveMigration(true).build()
+        val pending = runBlocking { db.dao().pending().first() }
+        db.close()
+        val pos = pending.indexOfFirst { it.id == docId }.coerceAtLeast(0)
+        val header = 1 + if (pending.any { it.confidence >= 0.95 }) 1 else 0
+        val base = header + pos
+        return listOf(base, base + 1, base - 1, base + 2, base - 2)
+            .filter { it >= 0 }.distinct()
+    }
+
     private fun scrollUntilTag(tag: String, device: UiDevice, timeoutMillis: Long) {
         val deadline = System.currentTimeMillis() + timeoutMillis
         val mid = deadline - timeoutMillis / 2
