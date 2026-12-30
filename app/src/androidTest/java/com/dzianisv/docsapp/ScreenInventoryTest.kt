@@ -30,6 +30,7 @@ import com.dzianisv.docsapp.data.DocDatabase
 import com.dzianisv.docsapp.data.DocEntity
 import com.dzianisv.docsapp.ui.AppViewModel
 import com.dzianisv.docsapp.ui.MainActivity
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Rule
@@ -43,25 +44,30 @@ import java.io.FileOutputStream
  * v0.1.17 set shipped with only four captures and the Settings tab
  * (the one that used to hold the API-key field) was not among them.
  *
- * One read-only walk over seeded data, in tab order:
- *   60 Home grid · 61 Inbox proposal with the category drop-down
- *   (61b: menu open) · 62 Explorer search · 63–66 Settings in scroll
- *   steps (documents/index, then the Gemini key field, then the
- *   DocsApp AI service switch and the library folder) · 67 Doc view ·
- *   68 Edit name (drop-down) · 69 Signature pad · 70 Place signature ·
- *   71–72 Scan review (preview, then the filters row) · 73 the
- *   could-not-read Inbox state (captured while passing through Inbox).
+ * One read-only walk over seeded data, in tab order (v0.1.21,
+ * wireframes v5 — two tabs, Documents and Settings, plus the Scan
+ * action):
+ *   60 Documents home · 61 review-card category drop-down on Documents
+ *   (61b: menu open) · 62 Documents search · 63–66 Settings in scroll
+ *   steps (documents/index, then the DocsApp AI service switch and the
+ *   library folder — and proof the Gemini key field is gone) · 67 Doc
+ *   view · 67b Doc view menu · 68 Edit name (drop-down) · 69 Signature
+ *   pad · 70 Place signature · 71 a scan landing in Needs review (via
+ *   AppViewModel.ingestScannedPages — no scan-review screen exists any
+ *   more) · 72 Doc view filters (B&W applied, then Original restored) ·
+ *   73 the could-not-read review state (captured while passing through
+ *   Documents).
  *
  * The walk never accepts, deletes, renames or saves a signature
  * (the pad is left via Cancel) — other classes share this install
- * and SmokeTest's sample-first Inbox assumption must survive: the
+ * and SmokeTest's sample-first review assumption must survive: the
  * seeds carry tiny createdAt values so they sort LAST, and every
  * seeded item is reached with an explicit UiDevice scroll loop
  * (the AutoPipeline/AuditFixes lesson: compose touch swipes do not
  * move these lists).
  *
- * Scan review is entered through the same public entry the scanner
- * uses (AppViewModel.beginScanReview) with a generated page image —
+ * The scan step uses the same public entry the hoisted Scan button
+ * uses (AppViewModel.ingestScannedPages) with a generated page image —
  * the GMS scanner round-trip itself is not emulator-provable.
  */
 class ScreenInventoryTest {
@@ -86,7 +92,7 @@ class ScreenInventoryTest {
         val acceptedName = "Invoice_2026-12-05_Acme-Consulting_450-00_InventoryTest.png"
         val acceptedFile = File(libraryDir, acceptedName)
         drawPage(acceptedFile, 800, 1000, listOf("ACME CONSULTING LLC", "INVOICE 1042", "INVENTORY SERVICES", "TOTAL \$450.00"))
-        // Page image for the scan-review entry.
+        // Page image for the scan-ingest entry.
         val scanDir = File(context.filesDir, "scanseed").apply { mkdirs() }
         val scanFile = File(scanDir, "inventory-scan.jpg")
         drawPage(scanFile, 800, 1000, listOf("SCANNED PAGE", "INVENTORY TEST", "PAGE ONE"), jpeg = true)
@@ -162,39 +168,37 @@ class ScreenInventoryTest {
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             dismissOnboardingIfShown()
-            composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Inbox") }
+            composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Documents") }
 
-            // ---------- 60 · Home grid ----------
+            // ---------- 60 · Documents home ----------
             composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("home_count") }
             // Let any launch-time processing row settle (best effort).
             try {
                 composeRule.waitUntil(timeoutMillis = 20_000) { !tagExists("processing_state") }
             } catch (e: Throwable) { /* the counts shot is still valid */ }
-            screenshot(context, "60-home-grid")
+            screenshot(context, "60-documents-home")
 
-            // ---------- 61 · Inbox: proposal + category drop-down ----------
-            composeRule.onNodeWithText("Inbox").performClick()
+            // ---------- 61 · Review card category drop-down (on Documents) ----------
             scrollUntilTag("category_dropdown_$pendingId", device, 90_000)
             try {
                 composeRule.onNodeWithTag("category_dropdown_$pendingId").performScrollTo()
             } catch (e: Throwable) { /* already in view */ }
             composeRule.waitUntil(timeoutMillis = 15_000) { tagExists("pending_name_$pendingId") }
-            screenshot(context, "61-inbox-dropdown")
+            screenshot(context, "61-review-dropdown")
             // Open the drop-down menu itself — proof it is a drop-down.
             composeRule.onNodeWithTag("category_dropdown_$pendingId").performClick()
             composeRule.waitUntil(timeoutMillis = 15_000) { tagExists("category_option_Invoice") }
-            screenshot(context, "61b-inbox-dropdown-open")
+            screenshot(context, "61b-review-dropdown-open")
             device.pressBack()
 
-            // ---------- 73 · Could-not-read state (Inbox) ----------
+            // ---------- 73 · Could-not-read state (Needs review, on Documents) ----------
             scrollUntilTag("reprocess_$unreadableId", device, 60_000)
             try {
                 composeRule.onNodeWithTag("reprocess_$unreadableId").performScrollTo()
             } catch (e: Throwable) { /* already in view */ }
             screenshot(context, "73-could-not-read")
 
-            // ---------- 62 · Explorer search ----------
-            composeRule.onNodeWithText("Explorer").performClick()
+            // ---------- 62 · Documents search ----------
             composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("search_field") }
             composeRule.onNodeWithTag("search_field").performClick()
             composeRule.onNodeWithTag("search_field").performTextInput("Acme")
@@ -207,19 +211,24 @@ class ScreenInventoryTest {
                 composeRule.onRoot().printToLog("INVENTORY")
                 throw e
             }
-            screenshot(context, "62-explorer-search")
+            screenshot(context, "62-documents-search")
 
             // ---------- 67 · Doc view (from the search result) ----------
             composeRule.onNodeWithTag("explorer_item_$acceptedId").performClick()
-            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("view_rename") }
+            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("view_sign") }
             screenshot(context, "67-doc-view")
+
+            // ---------- 67b · Doc view ⋯ menu ----------
+            composeRule.onNodeWithTag("view_menu").performClick()
+            composeRule.waitUntil(timeoutMillis = 15_000) { tagExists("view_rename") }
+            screenshot(context, "67b-doc-view-menu")
 
             // ---------- 68 · Edit name (drop-down visible) ----------
             composeRule.onNodeWithTag("view_rename").performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("edit_category_dropdown") }
             screenshot(context, "68-edit-name")
             composeRule.onNodeWithText("Back").performClick()
-            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("view_rename") }
+            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("view_sign") }
 
             // ---------- 69/70 · Sign: pad and place-signature ----------
             var padCaptured = false
@@ -252,12 +261,12 @@ class ScreenInventoryTest {
                 composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("draw_signature_from_sign") }
             }
             composeRule.onNodeWithText("Back").performClick()
-            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("view_rename") }
+            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("view_sign") }
             composeRule.onNodeWithText("Back").performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("search_field") }
 
             // ---------- 63–66 · Settings, in scroll steps ----------
-            composeRule.onNodeWithText("Settings").performClick()
+            composeRule.onNodeWithTag("tab_settings").performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("settings_scan_result") }
             screenshot(context, "63-settings-documents")
             swipeUp(device)
@@ -299,26 +308,50 @@ class ScreenInventoryTest {
                 }
             }
 
-            // ---------- 71–72 · Scan review (filters row) ----------
+            // ---------- 71 · Scan lands in Needs review (no review screen) ----------
+            // v0.1.21 (wireframes v5): the scanner's pages go straight
+            // into the pipeline via AppViewModel.ingestScannedPages —
+            // the GMS scanner round-trip itself is not emulator-provable,
+            // so the walk calls the same entry the hoisted Scan button
+            // uses and proves the proposal count grows.
+            composeRule.onNodeWithTag("tab_documents").performClick()
+            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("search_field") }
+            fun pendingCount(): Int {
+                val freshDb = Room.databaseBuilder(context, DocDatabase::class.java, "docs.db")
+                    .addMigrations(DocDatabase.MIGRATION_2_3)
+                    .fallbackToDestructiveMigration(true).build()
+                try {
+                    return runBlocking { freshDb.dao().pending().first().size }
+                } finally {
+                    freshDb.close()
+                }
+            }
+            val pendingBefore = pendingCount()
             scenario.onActivity { activity ->
                 val vm = ViewModelProvider(activity)[AppViewModel::class.java]
-                vm.beginScanReview(listOf(Uri.fromFile(scanFile)))
+                vm.ingestScannedPages(listOf(Uri.fromFile(scanFile)))
             }
             try {
-                composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("review_preview") }
+                composeRule.waitUntil(timeoutMillis = 60_000) { pendingCount() > pendingBefore }
             } catch (e: Throwable) {
                 composeRule.onRoot().printToLog("INVENTORY")
-                throw e
+                throw AssertionError("scanned page never landed in Needs review", e)
             }
-            screenshot(context, "71-scan-review")
-            // The review column is a plain verticalScroll (not lazy):
-            // everything is composed at once, so scroll by fixed
-            // swipes to bring the filters row + actions into view.
-            swipeUp(device)
-            swipeUp(device)
-            screenshot(context, "72-scan-review-filters")
-            composeRule.onNodeWithText("Back").performClick()
-            composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Settings") }
+            screenshot(context, "71-scan-in-review")
+
+            // ---------- 72 · Doc view filters (Original / Grayscale / B&W) ----------
+            composeRule.onNodeWithTag("search_field").performClick()
+            composeRule.onNodeWithTag("search_field").performTextInput("Acme")
+            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("explorer_item_$acceptedId") }
+            composeRule.onNodeWithTag("explorer_item_$acceptedId").performClick()
+            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("filter_bw") }
+            screenshot(context, "72-doc-view-filters")
+            composeRule.onNodeWithTag("filter_bw").performClick()
+            Thread.sleep(3_000)
+            screenshot(context, "72b-doc-view-filter-bw")
+            // Restore the original so other classes see the untouched doc.
+            composeRule.onNodeWithTag("filter_original").performClick()
+            Thread.sleep(1_000)
         }
     }
 
@@ -347,7 +380,7 @@ class ScreenInventoryTest {
      * OS-level swipe loop until a tag is composed (AutoPipeline pattern).
      *
      * Bidirectional since the v0.1.18 tag run: every suite seeds this
-     * shared Inbox with synthetic createdAt values, so the target can
+     * shared Documents review section with synthetic createdAt values, so the target can
      * sit ABOVE the landing point as well as below it, and the old
      * one-direction loop walked straight past it (run 52693249907:
      * category_dropdown_10 never composed in 90 s while its neighbours
@@ -421,7 +454,7 @@ class ScreenInventoryTest {
     private fun dismissOnboardingIfShown() {
         try {
             composeRule.waitUntil(timeoutMillis = 8_000) {
-                tagExists("onboarding_skip") || textExists("Inbox")
+                tagExists("onboarding_skip") || textExists("Documents")
             }
         } catch (e: Throwable) {
             return
