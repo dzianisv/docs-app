@@ -96,6 +96,10 @@ class GibberishNameTest {
                 name.contains("MAMH9CTMEAHKAJD", ignoreCase = true))
             assertFalse("gibberish token in name: $name",
                 name.contains("xkcdqwzxjkl", ignoreCase = true))
+            assertFalse("keyboard-mash token in name: $name",
+                name.contains("Asdfgh", ignoreCase = true))
+            assertFalse("keyboard-mash token in name: $name",
+                name.contains("Zzqqx", ignoreCase = true))
             val tokens = name.substringBeforeLast('.').split("_", "-")
             assertTrue(
                 "every slug token ≤ 16 chars in $name: $tokens",

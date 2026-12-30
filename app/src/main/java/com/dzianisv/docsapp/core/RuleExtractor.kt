@@ -56,16 +56,41 @@ object NameQuality {
         return raw.split(Regex("[^A-Za-z0-9]+")).any { token -> tokenLooksRandom(token) }
     }
 
+    private val KEYBOARD_ROWS = listOf(
+        "qwertyuiop", "asdfghjkl", "zxcvbnm",
+        "poiuytrewq", "lkjhgfdsa", "mnbvcxz"
+    )
+
     private fun tokenLooksRandom(token: String): Boolean {
         val letters = token.filter { it.isLetter() }
+        // Vowels for the ratio: aeiou, plus 'y' when it is not the
+        // first letter ("rhythm", "Krzysztof" keep their vowel).
+        fun vowelCount(s: String): Int = s.mapIndexed { i, c ->
+            val lc = c.lowercaseChar()
+            lc in "aeiou" || (lc == 'y' && i > 0)
+        }.count { it }
+        // No vowels at all in 5+ letters: "zzqqx", "bcdfg".
+        if (letters.length >= 5 && vowelCount(letters) == 0) return true
+        // Almost no vowels in 6+ letters: "hjklpo", "asdfgh".
+        if (letters.length >= 6 && vowelCount(letters) * 100 < letters.length * 18) return true
         if (letters.length >= 7) {
-            val vowels = letters.count { it.lowercaseChar() in "aeiou" }
-            if (vowels * 100 < letters.length * 18) return true
             var run = 0
-            for (c in letters) {
-                run = if (c.lowercaseChar() in "aeiou") 0 else run + 1
+            letters.forEachIndexed { i, c ->
+                val lc = c.lowercaseChar()
+                val isVowel = lc in "aeiou" || (lc == 'y' && i > 0)
+                run = if (isVowel) 0 else run + 1
                 if (run >= 5) return true
             }
+            if (run >= 5) return true
+        }
+        // Keyboard mash: a 4+ char run along a keyboard row ("asdf",
+        // "qwer") inside a 6+ char token.
+        val lower = token.lowercase()
+        if (token.length >= 6 && KEYBOARD_ROWS.any { row ->
+                (0..row.length - 4).any { i -> lower.contains(row.substring(i, i + 4)) }
+            }
+        ) {
+            return true
         }
         val hasDigit = token.any { it.isDigit() }
         if (hasDigit && token.length >= 10 && letters.length >= 8 &&

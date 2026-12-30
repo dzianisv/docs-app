@@ -69,10 +69,18 @@ class NameQualityTest {
         assertTrue(NameQuality.isGibberish("000-MAMH9CTMEAHKAJD"))
         assertTrue(NameQuality.isGibberish("MAMH9CTMEAHKAJD"))
         assertTrue(NameQuality.isGibberish("xkcdqwzxjkl"))
+        // Short keyboard mash — the first gate missed these (they are
+        // under 7 letters) and a proposal shipped in the smoke
+        // screenshots as "Other_Undated_Asdfgh-Hjklpo-Zzqqx_...".
+        assertTrue(NameQuality.isGibberish("asdfgh hjklpo zzqqx"))
+        assertTrue(NameQuality.isGibberish("qwertz"))
+        assertTrue(NameQuality.isGibberish("zzqqx"))
         // Real words and names are not gibberish.
         assertFalse(NameQuality.isGibberish("Costco Wholesale"))
         assertFalse(NameQuality.isGibberish("Schwarzenegger"))
         assertFalse(NameQuality.isGibberish("Northwind"))
+        assertFalse(NameQuality.isGibberish("Rhythm"))
+        assertFalse(NameQuality.isGibberish("Krzysztof"))
         assertFalse(NameQuality.isGibberish("Invoice 1042"))
         assertFalse(NameQuality.isGibberish(null))
         assertFalse(NameQuality.isGibberish(""))
