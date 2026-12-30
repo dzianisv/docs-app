@@ -79,7 +79,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download "${{ steps.tag.outputs.tag }}" \
-            --pattern 'app-release.aab' --pattern 'app-release.apk' \
+            --pattern 'app-release.aab' --pattern 'docsapp.apk' \
             --dir /tmp/play
           ls -la /tmp/play
 
@@ -87,8 +87,8 @@ jobs:
         id: vc
         run: |
           AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
-          VC=$("$AAPT2" dump badging /tmp/play/app-release.apk | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
-          VN=$("$AAPT2" dump badging /tmp/play/app-release.apk | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          VC=$("$AAPT2" dump badging /tmp/play/docsapp.apk | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+          VN=$("$AAPT2" dump badging /tmp/play/docsapp.apk | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
           test "$VN" = "${TAG#v}" || { echo "::error::APK versionName $VN does not match tag $TAG"; exit 1; }
           echo "version_code=$VC" >> "$GITHUB_OUTPUT"
           echo "APK versionName=$VN versionCode=$VC"
