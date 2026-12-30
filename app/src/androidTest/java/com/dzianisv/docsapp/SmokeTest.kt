@@ -166,9 +166,12 @@ class SmokeTest {
         screenshot(context, "06-sign-screen")
         composeRule.onNodeWithTag("apply_signature").performClick()
 
-        // A _Signed item appears on Documents and the signed file exists.
+        // Apply returns to the document view (v0.1.21: signing starts
+        // and ends on Doc view; the _Signed copy lands in the library).
+        // The filesystem assertions below are the ground truth that the
+        // signed copy was created and the original kept.
         composeRule.waitUntil(timeoutMillis = 30_000) {
-            composeRule.onAllNodesWithText("_Signed", substring = true).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithTag("view_sign").fetchSemanticsNodes().isNotEmpty()
         }
         screenshot(context, "07-signed-in-documents")
         composeRule.waitUntil(timeoutMillis = 30_000) {

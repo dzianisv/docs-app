@@ -649,7 +649,7 @@ fun DocumentsScreen(
             // ---- Controls row (wireframe frame 2) ----
             item {
                 androidx.compose.foundation.layout.Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -661,7 +661,7 @@ fun DocumentsScreen(
                         TextButton(
                             onClick = { sortMenuOpen = true },
                             modifier = Modifier.testTag("sort_dropdown"),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
                         ) {
                             Text("Sort: ${listOf("Date", "Name", "Amount")[sortMode]} ▾")
                         }
@@ -690,7 +690,7 @@ fun DocumentsScreen(
                         TextButton(
                             onClick = { categoryMenuOpen = true },
                             modifier = Modifier.testTag("filter_category_dropdown"),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
                         ) {
                             Text("Category: ${categoryFilter ?: "All"} ▾")
                         }
@@ -734,11 +734,11 @@ fun DocumentsScreen(
                             .testTag("home_import_button")
                     ) {
                         Row(
-                            Modifier.padding(horizontal = 14.dp),
+                            Modifier.padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text("Import", Modifier.padding(start = 4.dp))
+                            Text("Import", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1, softWrap = false)
                         }
                     }
                 }
