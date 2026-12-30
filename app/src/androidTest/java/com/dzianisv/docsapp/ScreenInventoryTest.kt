@@ -336,9 +336,21 @@ class ScreenInventoryTest {
         }
     }
 
-    /** OS-level swipe loop until a tag is composed (AutoPipeline pattern). */
+    /**
+     * OS-level swipe loop until a tag is composed (AutoPipeline pattern).
+     *
+     * Bidirectional since the v0.1.18 tag run: every suite seeds this
+     * shared Inbox with synthetic createdAt values, so the target can
+     * sit ABOVE the landing point as well as below it, and the old
+     * one-direction loop walked straight past it (run 52693249907:
+     * category_dropdown_10 never composed in 90 s while its neighbours
+     * sat in the final tree dump). Phase 1 walks down with gentle
+     * swipes (more steps = less fling overshoot); halfway through the
+     * budget phase 2 walks back up.
+     */
     private fun scrollUntilTag(tag: String, device: UiDevice, timeoutMillis: Long) {
         val deadline = System.currentTimeMillis() + timeoutMillis
+        val mid = deadline - timeoutMillis / 2
         // Start from the top: four strong down-swipes.
         repeat(4) {
             device.swipe(
@@ -348,11 +360,18 @@ class ScreenInventoryTest {
         }
         while (System.currentTimeMillis() < deadline) {
             if (tagExists(tag)) return
-            device.swipe(
-                device.displayWidth / 2, (device.displayHeight * 0.75f).toInt(),
-                device.displayWidth / 2, (device.displayHeight * 0.3f).toInt(), 12
-            )
-            Thread.sleep(400)
+            if (System.currentTimeMillis() < mid) {
+                device.swipe(
+                    device.displayWidth / 2, (device.displayHeight * 0.7f).toInt(),
+                    device.displayWidth / 2, (device.displayHeight * 0.35f).toInt(), 24
+                )
+            } else {
+                device.swipe(
+                    device.displayWidth / 2, (device.displayHeight * 0.35f).toInt(),
+                    device.displayWidth / 2, (device.displayHeight * 0.7f).toInt(), 24
+                )
+            }
+            Thread.sleep(300)
         }
         composeRule.onRoot().printToLog("INVENTORY")
         throw AssertionError("tag '$tag' never composed after scrolling")
