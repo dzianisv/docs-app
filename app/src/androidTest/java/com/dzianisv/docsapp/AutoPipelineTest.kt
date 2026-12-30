@@ -100,18 +100,30 @@ class AutoPipelineTest {
 
             // ---- Inbox: all three proposals, produced automatically ----
             composeRule.onNodeWithText("Inbox").performClick()
-            try {
-                composeRule.waitUntil(timeoutMillis = 180_000) {
-                    val all = textExists("Contract_") && textExists("Invoice_") && textExists("Corner-Store")
-                    // Pending items are tall; later ones sit outside the
-                    // composed window until scrolled to (the v0.1.13
-                    // lesson) — scroll while waiting.
-                    if (!all) scrollDown()
-                    all
-                }
-            } catch (e: Throwable) {
+            // The proposals sit in a LazyColumn: only the composed
+            // window exists in the semantics tree, and compose
+            // touch-injection swipes did not move this list in run
+            // 52672006532 (all three proposals were in the DB within
+            // 16 s; the wait still timed out). Use OS-level UiDevice
+            // swipes in an explicit loop — the mechanism
+            // AuditFixesTest documented as working — checking for all
+            // three names on every pass.
+            val device = androidx.test.uiautomator.UiDevice.getInstance(instrumentation)
+            val wanted = listOf("Contract_", "Invoice_", "Corner-Store")
+            val foundNames = mutableSetOf<String>()
+            val deadline = System.currentTimeMillis() + 180_000
+            while (System.currentTimeMillis() < deadline && foundNames.size < wanted.size) {
+                wanted.forEach { if (textExists(it)) foundNames += it }
+                if (foundNames.size == wanted.size) break
+                device.swipe(
+                    device.displayWidth / 2, (device.displayHeight * 0.75f).toInt(),
+                    device.displayWidth / 2, (device.displayHeight * 0.3f).toInt(), 12
+                )
+                Thread.sleep(500)
+            }
+            if (foundNames.size < wanted.size) {
                 composeRule.onRoot().printToLog("PIPELINE")
-                throw AssertionError("auto-processing did not produce all three proposals", e)
+                throw AssertionError("auto-processing proposals missing in Inbox: ${wanted - foundNames}")
             }
             screenshot(context, "40-pipeline-inbox")
 
