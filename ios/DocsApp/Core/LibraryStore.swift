@@ -26,9 +26,46 @@ struct DocItem: Identifiable, Codable, Equatable {
     /// scan / import / share / sample / library (found by Rescan)
     var source: String = "import"
     var pageFilter: String = PageFilter.original.rawValue
+    /// True once the processing queue has finished with this item.
+    /// Since the 2026-12-30 auto-accept change a pending item is
+    /// either still in the queue (processed == false) or a
+    /// couldn't-read leftover (processed == true, no OCR text, no
+    /// usable filename) — readable documents never wait pending.
+    var processed: Bool = false
 
     var couldNotRead: Bool { ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var confidencePercent: Int { Int((confidence * 100).rounded()) }
+}
+
+extension DocItem {
+    enum CodingKeys: String, CodingKey {
+        case id, filename, category, isoDate, issuer, amount, desc,
+             ocrText, status, relativePath, sha256, confidence, signed,
+             createdAt, source, pageFilter, processed
+    }
+
+    /// Tolerant decode: indexes written before `processed` existed
+    /// must still load (missing key = not processed yet).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        filename = try c.decode(String.self, forKey: .filename)
+        category = try c.decode(String.self, forKey: .category)
+        isoDate = try c.decodeIfPresent(String.self, forKey: .isoDate)
+        issuer = try c.decodeIfPresent(String.self, forKey: .issuer)
+        amount = try c.decodeIfPresent(String.self, forKey: .amount)
+        desc = try c.decodeIfPresent(String.self, forKey: .desc)
+        ocrText = try c.decode(String.self, forKey: .ocrText)
+        status = try c.decode(Status.self, forKey: .status)
+        relativePath = try c.decode(String.self, forKey: .relativePath)
+        sha256 = try c.decode(String.self, forKey: .sha256)
+        confidence = try c.decode(Double.self, forKey: .confidence)
+        signed = try c.decodeIfPresent(Bool.self, forKey: .signed) ?? false
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? "import"
+        pageFilter = try c.decodeIfPresent(String.self, forKey: .pageFilter) ?? PageFilter.original.rawValue
+        processed = try c.decodeIfPresent(Bool.self, forKey: .processed) ?? false
+    }
 }
 
 /// The document library + index.
@@ -52,6 +89,13 @@ final class LibraryStore: ObservableObject {
 
     var pendingItems: [DocItem] { items.filter { $0.status == .pending } }
     var acceptedItems: [DocItem] { items.filter { $0.status == .accepted } }
+    /// The only residue of the deleted review queue (2026-12-30):
+    /// documents the queue finished with but could not read — no
+    /// OCR text and no usable filename. Everything else is filed
+    /// into the library automatically the moment it is processed.
+    var unreadableItems: [DocItem] {
+        items.filter { $0.status == .pending && $0.processed && $0.couldNotRead }
+    }
 
     var libraryFolderDescription: String {
         usesICloud ? "iCloud Drive › DocsApp" : "On My iPhone › DocsApp"
@@ -103,8 +147,8 @@ final class LibraryStore: ObservableObject {
 
     // MARK: - Ingest
 
-    /// Copy a file into the pending area and index it as a raw
-    /// proposal (the queue fills in the name). Returns the item.
+    /// Copy a file into the pending area and index it unnamed (the
+    /// queue reads, names and files it). Returns the item.
     @discardableResult
     func addPending(fileAt source: URL, sourceKind: String) -> DocItem? {
         guard let data = try? Data(contentsOf: source) else { return nil }
@@ -141,7 +185,8 @@ final class LibraryStore: ObservableObject {
 
     /// Rescan: index files sitting in the library folder that the
     /// index does not know yet (e.g. dropped into the iCloud folder
-    /// from another device). They enter as Needs review proposals.
+    /// from another device). They enter the processing queue and
+    /// are named + filed automatically.
     func rescanLibrary() {
         guard let files = try? fm.contentsOfDirectory(at: libraryRoot, includingPropertiesForKeys: nil) else { return }
         let known = Set(items.map { $0.relativePath })
@@ -164,8 +209,10 @@ final class LibraryStore: ObservableObject {
         save()
     }
 
-    /// Accept a proposal: move the file into the library under the
-    /// (collision-safe) proposed name.
+    /// Apply a processed document's name: move the file into the
+    /// library under the (collision-safe) built name and mark it
+    /// accepted. Called by the processing queue the moment naming
+    /// finishes — there is no user approval step (2026-12-30).
     func accept(_ item: DocItem) {
         guard item.status == .pending else { return }
         var final = item
@@ -190,17 +237,45 @@ final class LibraryStore: ObservableObject {
             update(final)
         } catch {
             // Move failed (e.g. iCloud not downloaded): keep the
-            // proposal rather than losing the document.
+            // item pending rather than losing the document.
         }
     }
 
-    func acceptAllHighConfidence() {
-        for item in pendingItems where item.confidence >= 0.95 && !item.couldNotRead {
-            accept(item)
+    /// File a couldn't-read document into the library under the
+    /// name the user gave it via Name manually (Edit name screen).
+    /// Collision-safe: a `_<4hex>` suffix is appended when the name
+    /// is taken. The user's exact name is kept — unlike accept(),
+    /// nothing is rebuilt from fields here.
+    func acceptAsNamed(_ item: DocItem) {
+        guard item.status == .pending else { return }
+        var final = item
+        var name = item.filename
+        let taken = libraryFileExists(name) || items.contains {
+            $0.status == .accepted && $0.filename == name && $0.id != item.id
+        }
+        if taken {
+            let ns = name as NSString
+            let ext = ns.pathExtension
+            let base = ns.deletingPathExtension
+            let hash = String(item.sha256.prefix(4))
+            name = ext.isEmpty ? "\(base)_\(hash)" : "\(base)_\(hash).\(ext)"
+        }
+        let src = fileURL(for: item)
+        let dst = libraryRoot.appendingPathComponent(name)
+        do {
+            try fm.moveItem(at: src, to: dst)
+            final.filename = name
+            final.relativePath = name
+            final.status = .accepted
+            update(final)
+        } catch {
+            // Move failed: keep the item pending rather than losing
+            // the document; it stays in the Couldn't read strip.
         }
     }
 
-    /// Dismiss a proposal: delete the pending file and its row.
+    /// Delete a pending file and its row (used for couldn't-read
+    /// leftovers the user removes, and by sample-data wipe).
     func dismiss(_ item: DocItem) {
         try? fm.removeItem(at: fileURL(for: item))
         items.removeAll { $0.id == item.id }

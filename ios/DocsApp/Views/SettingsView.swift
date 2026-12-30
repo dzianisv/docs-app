@@ -47,7 +47,7 @@ struct SettingsView: View {
     private var documentsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Documents").font(Hand.font(21))
-            Text("In library: \(store.acceptedItems.count) · Needs review: \(store.pendingItems.count)")
+            Text("In library: \(store.acceptedItems.count) · Couldn't read: \(store.unreadableItems.count)")
                 .font(Hand.font(16))
             HStack(spacing: 10) {
                 Button("Rescan library") {
@@ -57,7 +57,7 @@ struct SettingsView: View {
                 .buttonStyle(PenButtonStyle())
                 .accessibilityIdentifier("rescan-button")
                 if rescanned {
-                    Text("Done — new files appear under Needs review.")
+                    Text("Done — new files are named and filed automatically.")
                         .font(Hand.font(14)).foregroundStyle(Hand.faint)
                 }
             }

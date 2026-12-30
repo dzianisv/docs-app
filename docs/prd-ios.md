@@ -34,8 +34,9 @@ Navigation / UX — mirrors the approved v5 wireframes
       edge detection and gallery import included. No in-app scan
       screen, no scan-review screen, nothing in between.
 - [ ] Scanned pages are saved as one PDF and enter the processing
-      queue; finished proposals appear under **Needs review** on the
-      Documents tab.
+      queue; when processing finishes the proposed name + category
+      are applied automatically (see the 2026-12-30 amendment —
+      there is no review step).
 
 Documents tab:
 
@@ -44,17 +45,18 @@ Documents tab:
 - [ ] One controls line: document count · **Sort ▾** (Date / Name /
       Amount) · **Category ▾** (All + the 15 categories) · grid/list
       toggle · **Import** button (system document picker).
-- [ ] **Needs review** section on top (when non-empty): header with
-      count + **Accept all 95%+**; each card shows the proposed name,
-      a Category ▾ drop-down, the confidence %, one **Accept** button
-      and a ⋯ menu (Edit name · Sign · Dismiss). A card whose OCR
-      failed shows "Could not read" + **Name manually**.
+- [ ] **Couldn't read (n)** strip (when non-empty): the only
+      residue of the deleted review queue — documents with no OCR
+      text and no usable filename, listed slim with **Name
+      manually** as the only action (see the 2026-12-30 amendment).
 - [ ] Library grid/list below: thumbnail, filename (monospaced),
       category + date line. Delete lives in the document view's ⋯
       menu and always asks for confirmation; delete removes the index
       entry and the library file.
 - [ ] Processing progress is visible on the Documents tab while the
-      queue runs; a failed document is badged, not silently dropped.
+      queue runs; a document that could not be read is badged
+      (Documents tab badge = couldn't-read count, hidden at zero)
+      and listed in the Couldn't read strip, never silently dropped.
 
 Naming pipeline — identical rules to Android:
 
@@ -98,7 +100,7 @@ Signing (PDFKit + PencilKit):
 
 Settings:
 
-- [ ] Documents counts (library / needs review), **Rescan library**
+- [ ] Documents counts (library / couldn't read), **Rescan library**
       (index files in the library folder that are not indexed yet),
       Signature (draw / pick / clear), **DocsApp AI service** switch,
       Library folder line (iCloud Drive or On My iPhone — wherever
@@ -126,3 +128,33 @@ Style:
   says so. The scanner camera is device-only — Simulator captures
   show its unavailable state, TestFlight on a real phone is the
   camera proof.
+
+## Amendment — 2026-12-30: auto-accept, no review queue
+
+Den's order (2026-12-30, parity with Android v0.1.26): "auto accept
+categories, I am not going to verify it, just make a fast way to
+modify it if needed." The Needs review approval queue is deleted.
+This amendment supersedes every Needs review / Accept / Dismiss
+mention above.
+
+- [ ] **Processing end state = applied.** When the queue finishes a
+      document, the proposed name + category are applied immediately:
+      the file is renamed into the library, indexed, done. There is
+      no per-card Accept button, no "Accept all 95%+", no Dismiss.
+- [ ] **Filename fallback stays:** no OCR text but a usable original
+      filename (passes the name-quality gate) → the document is named
+      from the filename and filed like any other.
+- [ ] **Only residue:** a document with no OCR text AND no usable
+      filename stays unfiled in a slim **"Couldn't read (n)"** strip
+      on the Documents tab; each row's only action is **Name
+      manually** (Edit name screen; saving files it into the library
+      under the given name). The processing progress line stays
+      while the queue runs.
+- [ ] **Badge:** the Documents tab badge counts only couldn't-read
+      documents; at zero there is no badge.
+- [ ] **Search** covers the library only and shows no "In review"
+      marker (that state no longer exists for the user).
+- [ ] **Fast modify:** from the grid — tap a document (1) → ⋯ menu →
+      **Rename** (2) — the Edit name screen opens with the category
+      drop-down and filename fields. Two taps from the grid to
+      fixing a name or category.

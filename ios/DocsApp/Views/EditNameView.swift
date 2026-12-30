@@ -2,8 +2,11 @@ import SwiftUI
 
 /// Edit name (wireframe frame 9): category drop-down (never a chip
 /// grid), fields, and the filename with live validity + collision
-/// feedback. For a pending proposal it edits the proposal; for a
-/// library document it renames the file.
+/// feedback. This is the fast-modify path (2026-12-30): from the
+/// grid, tap a document → ⋯ → Rename lands here (2 taps). For a
+/// library document it renames the file; for a couldn't-read
+/// document (Name manually) saving files it into the library under
+/// the given name.
 struct EditNameView: View {
     @EnvironmentObject var store: LibraryStore
     @Environment(\.dismiss) private var dismiss
@@ -139,7 +142,15 @@ struct EditNameView: View {
                 updated.filename = renamed.filename
             }
         } else {
+            // Couldn't-read document named by hand: file it into
+            // the library under exactly this name.
             updated.filename = filename
+            store.update(updated)
+            if let filed = store.items.first(where: { $0.id == itemID }) {
+                store.acceptAsNamed(filed)
+            }
+            dismiss()
+            return
         }
         store.update(updated)
         dismiss()

@@ -70,34 +70,40 @@ enum SampleData {
                   amount: "99", desc: "Billing", ocr: invoiceText, confidence: 0.9)
         }
 
-        // --- Pending: high-confidence Safeway proposal (96%) ---
+        // --- Accepted: Safeway receipt (auto-accepted on processing,
+        // like every readable document since 2026-12-30 — seeded
+        // directly in its filed state) ---
         let safewayText = """
         SAFEWAY STORE 1446
         12/28/2026
         Coffee Beans  13.99
         TOTAL   $42.17
         """
-        let pendingFile = store.pendingDir.appendingPathComponent("sample-pending-1.pdf")
-        if writeTextPDF(lines: safewayText.components(separatedBy: "\n"), to: pendingFile) {
-            var item = DocItem(id: UUID(),
-                               filename: "Receipt_2026-12-28_Safeway_42-17_Coffee.pdf",
-                               category: "Receipt", isoDate: "2026-12-28",
-                               issuer: "Safeway", amount: "42.17", desc: "Coffee",
-                               ocrText: safewayText, status: .pending,
-                               relativePath: "sample-pending-1.pdf",
-                               sha256: "sample-pending", confidence: 0.96, source: "sample")
-            item.createdAt = Date()
-            store.items.insert(item, at: 0)
+        let safewayName = "Receipt_2026-12-28_Safeway_42-17_Coffee.pdf"
+        if writeTextPDF(lines: safewayText.components(separatedBy: "\n"),
+                        to: store.libraryRoot.appendingPathComponent(safewayName)) {
+            store.registerLibraryFile(name: safewayName, basedOn: DocItem(
+                id: UUID(), filename: safewayName, category: "Receipt",
+                isoDate: "2026-12-28", issuer: "Safeway", amount: "42.17",
+                desc: "Coffee", ocrText: safewayText, status: .accepted,
+                relativePath: safewayName, sha256: "sample-pending",
+                confidence: 0.96, source: "sample"), signed: false)
+            fixUp(store: store, name: safewayName, sha: "sample-pending",
+                  category: "Receipt", date: "2026-12-28", issuer: "Safeway",
+                  amount: "42.17", desc: "Coffee", ocr: safewayText, confidence: 0.96)
         }
 
-        // --- Pending: could-not-read (shapes only, no text) ---
+        // --- Pending: could-not-read (shapes only, no text) — the
+        // one leftover state: processed, unnameable, waits in the
+        // Couldn't read strip for Name manually ---
         let blankFile = store.pendingDir.appendingPathComponent("sample-pending-2.pdf")
         if writeShapesPDF(to: blankFile) {
-            let item = DocItem(id: UUID(), filename: "scan-pending-2.pdf",
+            var item = DocItem(id: UUID(), filename: "scan-pending-2.pdf",
                                category: "Other", isoDate: nil, issuer: nil,
                                amount: nil, desc: nil, ocrText: "", status: .pending,
                                relativePath: "sample-pending-2.pdf",
                                sha256: "sample-blank", confidence: 0, source: "sample")
+            item.processed = true
             store.items.insert(item, at: 0)
         }
         _ = fm

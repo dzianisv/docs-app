@@ -3,7 +3,8 @@ import Social
 import UniformTypeIdentifiers
 
 /// Share Extension: copies shared files/images into the app-group
-/// Inbox. DocsApp imports them into Needs review on next launch
+/// Inbox. DocsApp imports them on next launch and the processing
+/// queue names + files them automatically
 /// (LibraryStore.importSharedInbox). No naming happens here — the
 /// extension is a dumb pipe into the app's processing queue.
 final class ShareViewController: SLComposeServiceViewController {

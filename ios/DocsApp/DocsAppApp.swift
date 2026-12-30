@@ -23,8 +23,10 @@ struct DocsAppApp: App {
                     #endif
                     store.importSharedInbox()
                     // Resume anything that never got processed
-                    // (e.g. the app was closed mid-queue).
-                    for item in store.pendingItems where item.confidence == 0 && item.source != "sample" {
+                    // (e.g. the app was closed mid-queue). Processed
+                    // pending items are couldn't-read leftovers —
+                    // they are not re-run on every launch.
+                    for item in store.pendingItems where !item.processed && item.source != "sample" {
                         ProcessingQueue.shared.enqueue(item.relativePath)
                     }
                 }

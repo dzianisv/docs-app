@@ -2,10 +2,14 @@ import Foundation
 
 /// Sequential in-app processing queue (mirrors the Android v0.1.15
 /// background queue): OCR → rule extraction → proxy refinement →
-/// proposal lands in Needs review. Runs one document at a time;
-/// progress is mirrored onto the store so the Documents tab can
-/// show it. Not a background daemon — it runs while the app is
-/// alive, like Android's in-app coroutine queue.
+/// the proposed name + category are applied immediately (renamed
+/// into the library, indexed, done — auto-accept, Den 2026-12-30;
+/// there is no approval queue). The only documents left pending
+/// are the ones with no OCR text and no usable filename — they
+/// surface in the Couldn't read strip for manual naming. Runs one
+/// document at a time; progress is mirrored onto the store so the
+/// Documents tab can show it. Not a background daemon — it runs
+/// while the app is alive, like Android's in-app coroutine queue.
 @MainActor
 final class ProcessingQueue {
     static let shared = ProcessingQueue()
@@ -72,12 +76,35 @@ final class ProcessingQueue {
             }
         }
 
+        // No readable text: fall back to the original file name
+        // (mirrors Android) — its base becomes the description and a
+        // date in the name is kept, but only when the base passes
+        // the same word gate as OCR parts: "IMG_4821" is not a name.
+        // No OCR text AND no usable filename = couldn't read: the
+        // document stays pending (processed) for the strip.
+        let originalBase = (item.filename as NSString).deletingPathExtension
+        let nameFromFile = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && NameQuality.isUsable(originalBase)
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !nameFromFile {
+            updated.processed = true
+            store.update(updated)
+            return
+        }
+        if nameFromFile {
+            extracted = ExtractedDoc(
+                category: "Other",
+                isoDate: RuleExtractor.extractDate(item.filename),
+                issuer: nil, amount: nil, desc: originalBase,
+                confidence: 0.3)
+        }
+
         updated.category = extracted.category
         updated.isoDate = extracted.isoDate
         updated.issuer = extracted.issuer
         updated.amount = extracted.amount
         updated.desc = extracted.desc
         updated.confidence = extracted.confidence
+        updated.processed = true
         let ext = (item.filename as NSString).pathExtension
         updated.filename = FilenameBuilder.build(
             category: extracted.category, isoDate: extracted.isoDate,
@@ -85,6 +112,9 @@ final class ProcessingQueue {
             desc: extracted.desc, ext: ext.isEmpty ? "pdf" : ext,
             seed: item.sha256)
         store.update(updated)
+        // Auto-accept: apply the name now (rename into the library,
+        // index, done). No approval step (Den, 2026-12-30).
+        store.accept(updated)
     }
 }
 

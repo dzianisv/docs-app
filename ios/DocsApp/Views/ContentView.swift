@@ -3,8 +3,10 @@ import SwiftUI
 /// The whole chrome of the app (wireframes v5): a bottom bar with
 /// exactly three slots — Documents · Scan · Settings — where Scan is
 /// a raised black center button that opens the scanner camera
-/// directly. There is no Inbox tab and no Explorer tab: review lives
-/// on Documents, search lives on Documents.
+/// directly. There is no Inbox tab and no Explorer tab, and no
+/// review queue: processed documents are named and filed
+/// automatically (2026-12-30); the Documents tab badge counts only
+/// the documents that could not be read at all.
 struct ContentView: View {
     @EnvironmentObject var store: LibraryStore
     @State private var tab: Tab = .documents
@@ -44,7 +46,8 @@ struct ContentView: View {
 
     private var bottomBar: some View {
         HStack {
-            barButton(tab: .documents, icon: "doc.text", label: "Documents")
+            barButton(tab: .documents, icon: "doc.text", label: "Documents",
+                      badge: store.unreadableItems.count)
                 .accessibilityIdentifier("tab-documents")
             Spacer()
             Button {
@@ -76,13 +79,27 @@ struct ContentView: View {
         }
     }
 
-    private func barButton(tab target: Tab, icon: String, label: String) -> some View {
+    private func barButton(tab target: Tab, icon: String, label: String, badge: Int = 0) -> some View {
         Button {
             tab = target
         } label: {
             VStack(spacing: 2) {
                 Image(systemName: icon)
                     .font(.system(size: 21, weight: tab == target ? .bold : .regular))
+                    .overlay(alignment: .topTrailing) {
+                        // Badge: couldn't-read count only, and no
+                        // badge at all when it is zero (2026-12-30).
+                        if badge > 0 {
+                            Text("\(badge)")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.black))
+                                .offset(x: 10, y: -6)
+                                .accessibilityIdentifier("tab-badge")
+                        }
+                    }
                 Text(label)
                     .font(Hand.font(13))
             }

@@ -3,8 +3,11 @@ import UniformTypeIdentifiers
 
 /// Documents tab — home for everything (wireframe frame 2): search
 /// over the whole index, one controls line (count · Sort ▾ ·
-/// Category ▾ · grid/list · Import), the Needs review section on
-/// top, and the library below.
+/// Category ▾ · grid/list · Import), the library, and — the only
+/// residue of the deleted review queue (2026-12-30) — a slim
+/// "Couldn't read (n)" strip for documents with no OCR text and no
+/// usable filename. Processed documents are named and filed
+/// automatically; there is nothing to approve here.
 struct DocumentsView: View {
     @EnvironmentObject var store: LibraryStore
     @State private var query = ""
@@ -15,6 +18,7 @@ struct DocumentsView: View {
     @State private var selectionMode = false
     @State private var selectedIDs: Set<UUID> = []
     @State private var confirmBatchDelete = false
+    @State private var namingItemID: UUID?
 
     enum SortMode: String, CaseIterable {
         case date = "Date", name = "Name", amount = "Amount"
@@ -78,8 +82,8 @@ struct DocumentsView: View {
                     .penBox(lineWidth: 1.4)
                 }
                 controlsLine
-                if !store.pendingItems.isEmpty && query.isEmpty {
-                    needsReview
+                if !store.unreadableItems.isEmpty && query.isEmpty {
+                    couldNotReadStrip
                 }
                 librarySection
                 if selectionMode && !selectedIDs.isEmpty {
@@ -170,28 +174,40 @@ struct DocumentsView: View {
         }
     }
 
-    // MARK: - Needs review
+    // MARK: - Couldn't read strip
 
-    private var needsReview: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Needs review (\(store.pendingItems.count))")
-                    .font(Hand.font(20))
-                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                Spacer()
-                if store.pendingItems.contains(where: { $0.confidence >= 0.95 && !$0.couldNotRead }) {
-                    Button("Accept all 95%+") { store.acceptAllHighConfidence() }
-                        .buttonStyle(MarkerButtonStyle())
-                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                        .accessibilityIdentifier("accept-all")
+    /// Slim strip (not cards): the documents processing could not
+    /// name — no OCR text, no usable filename. Each row's only
+    /// action is Name manually, which opens Edit name; saving there
+    /// files the document into the library under the given name.
+    private var couldNotReadStrip: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Couldn't read (\(store.unreadableItems.count))")
+                .font(Hand.font(17))
+            ForEach(store.unreadableItems) { item in
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 14))
+                    Text(item.filename)
+                        .font(.system(size: 12, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button("Name manually") { namingItemID = item.id }
+                        .font(Hand.font(14))
+                        .foregroundStyle(.black)
+                        .accessibilityIdentifier("name-manually-\(item.id)")
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .penBox(lineWidth: 1.4)
             }
-            ForEach(store.pendingItems) { item in
-                NeedsReviewCard(item: item, selectionMode: selectionMode,
-                                isSelected: selectedIDs.contains(item.id)) {
-                    toggleSelection(item)
-                }
-            }
+        }
+        .sheet(item: Binding(
+            get: { namingItemID.map { IdentifiedID(id: $0) } },
+            set: { namingItemID = $0?.id }
+        )) { identified in
+            EditNameView(itemID: identified.id)
         }
     }
 
@@ -291,6 +307,12 @@ struct DocumentsView: View {
             .first { $0.lowercased().contains(q) }
             .map { $0.trimmingCharacters(in: .whitespaces) }
     }
+}
+
+/// Wrapper so the Couldn't read strip can present Edit name via
+/// `sheet(item:)` for the tapped document.
+private struct IdentifiedID: Identifiable {
+    let id: UUID
 }
 
 /// Frame 1: first launch / empty library. Explains where documents
