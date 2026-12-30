@@ -1,0 +1,117 @@
+name: Publish to Google Play Store
+
+# DocsApp Play autopublish — PARKED, DO NOT DISPATCH YET (Den's
+# fix-first order, 2026-12-29): the app issues are fixed and verified
+# first (v0.1.14 lane); publishing resumes on Den's explicit go.
+# Prepared ahead so the publish is one dispatch when the go lands.
+# This workflow is dispatch-only on purpose — the workflow_run
+# auto-trigger (fire on every Android Release) gets added at publish
+# time, not before, so no tag can reach Play by accident.
+#
+# Mirrors the ReVid (h264-converter) setup: push tag v* -> Android
+# Release builds APK + AAB and publishes the GitHub release -> this
+# workflow downloads that tag's AAB, uploads it to the Play internal
+# track (status=completed), then promotes the same versionCode
+# internal -> production with tools/promote_play_release.py (Play
+# rejects re-uploading an AAB whose version code already exists on
+# another track).
+#
+# DRAFT-APP LIMIT: DocsApp has never had a production release, so the
+# Play API allows ONLY status=draft releases on production. The first
+# production release is created as a draft here and submitted for
+# review once by a human in Play Console (owner gate, see
+# tool/play-store/data-safety-map.md). After that first publication,
+# flip PROD_STATUS below to "completed" and every tag publishes
+# straight to production at 100%.
+#
+# Requires repo secret PLAY_STORE_SERVICE_ACCOUNT_JSON — set
+# 2026-12-29 from Bitwarden SM shared_infra (GOOGLE_PLAYSTORE_DEPLOY_
+# SA_JSON), the VIBE TECHNOLOGIES account-level Play service account.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.1.14)"
+        required: true
+        type: string
+      prod_status:
+        description: "Production release status"
+        required: false
+        default: "draft"
+        type: choice
+        options:
+          - draft
+          - completed
+
+permissions:
+  contents: read
+
+env:
+  PACKAGE_NAME: com.dzianisv.docsapp
+  PROD_STATUS: draft
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve tag
+        id: tag
+        run: echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+
+      - name: Require Play service account secret
+        env:
+          SA: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$SA" ]; then
+            echo "::error::PLAY_STORE_SERVICE_ACCOUNT_JSON is not set — cannot publish to Play."
+            exit 1
+          fi
+
+      - name: Download the release AAB + APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ steps.tag.outputs.tag }}" \
+            --pattern 'app-release.aab' --pattern 'app-release.apk' \
+            --dir /tmp/play
+          ls -la /tmp/play
+
+      - name: Read versionCode from the APK
+        id: vc
+        run: |
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          VC=$("$AAPT2" dump badging /tmp/play/app-release.apk | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+          VN=$("$AAPT2" dump badging /tmp/play/app-release.apk | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          test "$VN" = "${TAG#v}" || { echo "::error::APK versionName $VN does not match tag $TAG"; exit 1; }
+          echo "version_code=$VC" >> "$GITHUB_OUTPUT"
+          echo "APK versionName=$VN versionCode=$VC"
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+
+      - name: Upload AAB to the internal track
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+          packageName: ${{ env.PACKAGE_NAME }}
+          releaseFiles: /tmp/play/app-release.aab
+          track: internal
+          status: completed
+          whatsNewDirectory: distribution/whatsnew
+
+      - name: Promote internal -> production
+        env:
+          PLAY_STORE_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python3 -m pip install --quiet google-api-python-client google-auth
+          python3 tools/promote_play_release.py \
+            --package "${{ env.PACKAGE_NAME }}" \
+            --from-track internal \
+            --to-track production \
+            --status "${{ inputs.prod_status || env.PROD_STATUS }}" \
+            --version-code "${{ steps.vc.outputs.version_code }}" \
+            --whatsnew-dir distribution/whatsnew

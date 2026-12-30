@@ -1,0 +1,1 @@
+First release: scan paper documents, let DocsApp name and index them automatically, search the text inside every page, and sign documents — all processed on your phone.

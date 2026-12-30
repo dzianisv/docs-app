@@ -37,6 +37,8 @@ jobs:
 
       - name: Build release APK
         run: gradle assembleRelease --no-daemon 2>&1 | tee /tmp/assemble.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Build release AAB (Google Play upload bundle, same CI signing key)
+        run: gradle bundleRelease --no-daemon 2>&1 | tee /tmp/bundle.log; test ${PIPESTATUS[0]} -eq 0
       - name: Audit merged manifest in the built APK
         run: |
           AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
@@ -62,7 +64,9 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           name: DocsApp ${{ github.ref_name }}
-          files: app/build/outputs/apk/release/app-release.apk
+          files: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/bundle/release/app-release.aab
           generate_release_notes: true
           body: |
             DocsApp ${{ github.ref_name }} — the home screen is a grid of the documents already on your phone. First launch asks for the permissions it needs, then lists your existing document files automatically — no import step. Scan new paper documents, get a readable filename (Category_Date_Issuer_Amount_Description), sign documents, and search your whole library by the text inside them. On-device OCR (ML Kit), optional Gemini Flash-Lite refinement with your own free AI Studio key.
