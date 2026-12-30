@@ -7,6 +7,12 @@ to its declaration rows. Source: `app/src/main/AndroidManifest.xml`,
 Re-verify against the shipped AAB's merged manifest before submitting
 (the publish lane owns that check).
 
+**Updated 2026-12-29 for v0.1.16 (app-builder §13):** the app no longer
+needs the user to supply a Gemini key for AI naming. AI naming now runs
+through the developer-operated LLM proxy (row 1 below) by default, with
+the user's own key (row 2) as an opt-in bypass. The app ships NO
+provider key; the proxy holds it server-side.
+
 ## Permissions in the app manifest
 
 | Permission | Why | Data-safety consequence |
@@ -14,7 +20,7 @@ Re-verify against the shipped AAB's merged manifest before submitting
 | `MANAGE_EXTERNAL_STORAGE` (All files access) | Core function: list document files across shared storage, mirroring the Android Files "Documents" category, including PDFs owned by other apps | Not a data-safety row itself, but triggers Play's All Files Access declaration (below). Restricted permission — expect scrutiny |
 | `READ_MEDIA_IMAGES` | Show image documents the user scans/imports; signature image picking | No collection: images are read on-device only |
 | `READ_EXTERNAL_STORAGE` (maxSdk 32) | Same reads on Android ≤ 12 | Same as above |
-| `INTERNET` (merged in from the ML Kit / Play services libraries) | Only used by the optional Gemini call (below) and by Google Play services' own model delivery | See outbound map |
+| `INTERNET` (merged in from the ML Kit / Play services libraries) | Used by the AI-naming routes (below) and by Google Play services' own model delivery | See outbound map |
 
 No location, contacts, camera (scanner UI is the system GMS scanner),
 microphone, or sensor permissions.
@@ -23,22 +29,26 @@ microphone, or sensor permissions.
 
 | # | Destination | Trigger | Data sent | Declaration |
 |---|---|---|---|---|
-| 1 | Google Gemini API (`generativelanguage.googleapis.com`) | ONLY when the user enters their own Gemini API key in Settings and a document is processed with refinement on | The document's OCR text (may contain names, amounts, issuers — whatever the document says) | **Collected: Yes. Shared: No** (transfer to a service provider acting on the user's behalf, §12.13). Category: *Other info*. Purpose: *App functionality*. Optional: Yes — user-triggered, off by default |
-| 2 | Google Play services (ML Kit document scanner + text recognition) | Scanning / OCR | No user data — models download to the device; recognition is on-device | Not collected (no app data leaves to us; GMS is a system component) |
+| 1 | DocsApp LLM proxy (`docsapp-llm-proxy.vibetech-webagent.workers.dev`, a Cloudflare Worker operated by Vibe Technologies, LLC) → forwarded by the proxy to Google Gemini API | A document is processed and AI naming is on (Settings "DocsApp AI service", default ON, user can turn OFF) and the user has NOT entered their own Gemini key | The document's OCR text (may contain names, amounts, issuers — whatever the document says) and the current file name | **Collected: Yes. Shared: No** (the proxy is the developer's own stateless relay — it stores and logs nothing; Google acts as a service provider processing on the developer's behalf, §12.13). Category: *Other info*. Purpose: *App functionality*. Optional: Yes — the user can turn the AI service off in Settings; on-device rules then do all naming |
+| 2 | Google Gemini API (`generativelanguage.googleapis.com`) | ONLY when the user enters their own Gemini API key in Settings and a document is processed | The document's OCR text (same as above) | **Collected: Yes. Shared: No** (transfer to a service provider acting on the user's behalf, §12.13). Category: *Other info*. Purpose: *App functionality*. Optional: Yes — user-triggered, only with the user's own key |
+| 3 | Google Play services (ML Kit document scanner + text recognition) | Scanning / OCR | No user data — models download to the device; recognition is on-device | Not collected (no app data leaves to us; GMS is a system component) |
 
-Nothing else. No developer backend, no analytics, no ads, no crash
-SDKs, no accounts. Dependency list proving it: Compose, Room,
-DataStore, DocumentFile, coroutines, ML Kit document scanner + text
+Nothing else. No analytics, no ads, no crash SDKs, no accounts. The
+only developer-operated endpoint is the stateless AI proxy in row 1
+(source: `proxy/worker.js` in this repo — it forwards the request to
+Gemini and returns the answer; request/response bodies are never
+logged or stored). Dependency list: Compose, Room, DataStore,
+DocumentFile, coroutines, ML Kit document scanner + text
 recognition — nothing else in `app/build.gradle.kts`.
 
 ## Data safety form answers (draft, ready to enter)
 
-- Does the app collect or share user data? **Yes — collects, does not share** (row 1 only).
-- Data types collected: **Other info** (document text, optional Gemini path only).
+- Does the app collect or share user data? **Yes — collects, does not share** (rows 1–2 only).
+- Data types collected: **Other info** (document text, AI-naming routes only).
 - Collected for: **App functionality**. Not used for tracking, advertising or analytics.
 - Data encrypted in transit: **Yes** (HTTPS).
 - Account creation: **None** — no account, so no account-deletion URL; in-app data is removed by uninstalling.
-- Data deletion: all data is on-device; uninstall deletes the index and settings.
+- Data deletion: all app data is on-device; uninstall deletes the index and settings. The AI proxy is stateless and retains nothing.
 
 ## All Files Access declaration (draft text for the Console form)
 
@@ -53,8 +63,9 @@ apps into app-specific and arbitrary folders), and the Storage Access
 Framework requires the user to hand-pick every folder before a single
 document can be listed, which defeats the app's core first-run
 experience (the documents grid is the home screen). All access is
-read-only against originals; the app never uploads document content —
-processing is on-device."
+read-only against originals; recognition and indexing are on-device —
+the only off-device transfer is the optional AI naming described in
+the data safety section, which the user can turn off."
 
 FALLBACK if Play rejects the declaration: ship a Play flavor without
 MANAGE_EXTERNAL_STORAGE — MediaStore document query + the user's SAF

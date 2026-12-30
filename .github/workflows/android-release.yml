@@ -61,6 +61,15 @@ jobs:
       - name: Check release APK is not obfuscated
         run: |
           unzip -p app/build/outputs/apk/release/app-release.apk classes.dex | strings | grep -q 'Lkotlin/coroutines/Continuation;' && echo "dex not obfuscated (Continuation descriptor present)"
+      - name: Audit launcher icon in the built APK (v0.1.16)
+        run: |
+          # v0.1.15 shipped with NO custom icon (default Android icon
+          # on-device). The manifest must reference @mipmap/ic_launcher
+          # and the hand-drawn mark must be inside the APK.
+          grep -q 'android:icon' /tmp/manifest-tree.txt
+          unzip -l app/build/outputs/apk/release/app-release.apk | grep -q 'mipmap-xxxhdpi' 
+          unzip -l app/build/outputs/apk/release/app-release.apk | grep -q 'ic_launcher'
+          echo "Launcher icon present in shipped APK"
       - uses: softprops/action-gh-release@v2
         with:
           name: DocsApp ${{ github.ref_name }}
@@ -69,7 +78,7 @@ jobs:
             app/build/outputs/bundle/release/app-release.aab
           generate_release_notes: true
           body: |
-            DocsApp ${{ github.ref_name }} — the home screen is a grid of the documents already on your phone. First launch asks for the permissions it needs, then lists your existing document files automatically — no import step. Scan new paper documents, get a readable filename (Category_Date_Issuer_Amount_Description), sign documents, and search your whole library by the text inside them. On-device OCR (ML Kit), optional Gemini Flash-Lite refinement with your own free AI Studio key.
+            DocsApp ${{ github.ref_name }} — the home screen is a grid of the documents already on your phone. First launch asks for the permissions it needs, then lists your existing document files automatically — no import step. Scan new paper documents, get a readable filename (Category_Date_Issuer_Amount_Description), sign documents, and search your whole library by the text inside them. On-device OCR (ML Kit). AI naming works out of the box via the DocsApp AI service (a stateless relay to Gemini — no key in the app, nothing stored server-side); you can also paste your own free AI Studio key in Settings to call Gemini directly, or turn AI naming off entirely. This build also ships the real launcher icon (the hand-drawn document mark) — v0.1.15 had none.
 
             **Documents only:** auto-discovery mirrors the Android Files app's Documents category: it lists document file types (PDF, Word/Excel/PowerPoint, RTF, OpenDocument, EPUB — plain text .txt/.csv are NOT documents) and nothing else. Camera photos and screenshots are not documents and never appear in the grid — images become documents only when you scan them with the app, import them yourself, or keep them in your chosen library folder. On upgrade, photos and plain-text files that earlier versions had indexed as documents are removed from the index (your original files are never touched); Settings shows the last scan result ("N documents") and notes anything removed.
 

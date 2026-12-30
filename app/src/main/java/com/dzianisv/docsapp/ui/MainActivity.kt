@@ -66,6 +66,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -102,8 +103,18 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
 
+    companion object {
+        /** Launch-intent extra: override the AI proxy base URL (tests/staging). */
+        const val EXTRA_PROXY_BASE_URL = "com.dzianisv.docsapp.extra.PROXY_BASE_URL"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Test/staging hook (v0.1.16): an explicit launch intent may
+        // point the AI proxy at a stub — the instrumented suite uses
+        // it so CI never calls the live proxy. Normal launches (launcher,
+        // share sheet) never carry this extra.
+        intent?.getStringExtra(EXTRA_PROXY_BASE_URL)?.let { vm.setProxyBaseUrl(it) }
         handleIntent(intent)
         setContent { DocsAppApp(vm) }
     }
@@ -753,6 +764,7 @@ private fun openDoc(context: android.content.Context, doc: DocEntity) {
 @Composable
 fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersion: Int) {
     val key by vm.geminiKey.collectAsState()
+    val geminiKeyRejected by vm.geminiKeyRejected.collectAsState()
     val folder by vm.folderUri.collectAsState()
     val lastScanCount by vm.lastScanCount.collectAsState()
     val purgedPhotos by vm.purgedPhotosCount.collectAsState()
@@ -877,9 +889,18 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
             ListItem(
                 headlineContent = { Text("Gemini API key (optional)") },
                 supportingContent = {
-                    Text("Paste a free Google AI Studio key to refine names with Gemini Flash-Lite. Without a key, on-device rules are used.")
+                    Text("AI naming works out of the box via the DocsApp AI service. Paste your own free Google AI Studio key to call Gemini Flash-Lite directly instead. If AI is unavailable, on-device rules are used.")
                 }
             )
+            if (geminiKeyRejected) {
+                ListItem(
+                    headlineContent = { Text("Your Gemini key was rejected") },
+                    supportingContent = {
+                        Text("Google rejected the key above, so names are being made on-device. Check the key and save it again, or clear it to use the DocsApp AI service.")
+                    },
+                    modifier = Modifier.testTag("settings_key_rejected")
+                )
+            }
             OutlinedTextField(
                 value = keyText,
                 onValueChange = { keyText = it },
@@ -891,6 +912,20 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
                 onClick = { vm.saveGeminiKey(keyText) },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Save key") }
+            val aiServiceEnabled by vm.aiServiceEnabled.collectAsState()
+            ListItem(
+                headlineContent = { Text("DocsApp AI service") },
+                supportingContent = {
+                    Text("Refines names via the DocsApp AI service (document text goes to our stateless naming service and Google Gemini). Turn off to name documents only on this phone.")
+                },
+                trailingContent = {
+                    Switch(
+                        checked = aiServiceEnabled,
+                        onCheckedChange = { vm.setAiServiceEnabled(it) },
+                        modifier = Modifier.testTag("ai_service_switch")
+                    )
+                }
+            )
         }
         item {
             ListItem(
@@ -1121,6 +1156,7 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
     val access = remember(resumeTick, folder) { hasAnyAccess(context, folder) }
     val busy by vm.busy.collectAsState()
     val processing by vm.processing.collectAsState()
+    val proxyKeyDead by vm.proxyKeyDead.collectAsState()
     var sortMode by remember { mutableStateOf(0) } // 0 = Date, 1 = Name, 2 = Amount
     var listMode by remember { mutableStateOf(false) }
     val sortedItems = remember(gridItemsList, sortMode) {
@@ -1170,6 +1206,39 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
     }
 
     Column(Modifier.fillMaxSize()) {
+        if (proxyKeyDead) {
+            // AI revocation state (v0.1.16, app-builder §13): the
+            // proxy's server-side key is dead. Naming keeps working
+            // on-device; this prompt is non-blocking and links to the
+            // store listing, because the fix arrives as an app update
+            // (or a server-side key rotation, which clears this state
+            // on the next successful refinement).
+            Column(
+                Modifier
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("ai_update_prompt")
+            ) {
+                ListItem(
+                    headlineContent = { Text("AI naming is unavailable") },
+                    supportingContent = {
+                        Text("Documents are still named on this phone. Update DocsApp to restore AI naming.")
+                    }
+                )
+                Button(
+                    onClick = {
+                        try {
+                            context.startActivity(
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse(com.dzianisv.docsapp.core.AiProxy.PLAY_URL)
+                                )
+                            )
+                        } catch (e: Exception) { /* no browser — prompt stays visible */ }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("ai_update_button")
+                ) { Text("Update DocsApp") }
+            }
+        }
         androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Button(
                 onClick = {

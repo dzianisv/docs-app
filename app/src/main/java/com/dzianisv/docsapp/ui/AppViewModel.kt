@@ -144,6 +144,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val folderUri: StateFlow<String?> =
         settings.libraryFolderUri.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /** v0.1.16: the built-in AI proxy reported its key dead — Home shows
+     *  the "AI naming is unavailable — update DocsApp" prompt. */
+    val proxyKeyDead: StateFlow<Boolean> =
+        settings.proxyKeyDead.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** v0.1.16: the user's own Gemini key was rejected — Settings says so. */
+    val geminiKeyRejected: StateFlow<Boolean> =
+        settings.geminiKeyRejected.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** v0.1.16: built-in AI service toggle (Settings). */
+    val aiServiceEnabled: StateFlow<Boolean> =
+        settings.aiServiceEnabled.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    fun setAiServiceEnabled(value: Boolean) {
+        viewModelScope.launch { settings.setAiServiceEnabled(value) }
+    }
+
+    @Volatile
+    private var proxyBaseUrlOverride: String? = null
+
+    /** Test/staging hook: point the AI proxy at another base URL. The
+     *  in-memory override applies synchronously (a launch intent can
+     *  set it before the first ingest runs); the value is also
+     *  persisted to Settings. */
+    fun setProxyBaseUrl(value: String) {
+        proxyBaseUrlOverride = value
+        viewModelScope.launch { settings.setProxyBaseUrl(value) }
+    }
+
     /** Documents found by the most recent scan (-1 = never scanned). Shown in Settings. */
     val lastScanCount: StateFlow<Int> =
         settings.lastScanCount.stateIn(viewModelScope, SharingStarted.Eagerly, -1)
@@ -442,9 +471,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 confidence = 0.3
             )
         }
-        val key = settings.geminiApiKey.first()
-        if (key.isNotBlank() && ocrText.isNotBlank()) {
-            GeminiClient.refine(key, ocrText)?.let { refined ->
+        // AI refinement (v0.1.16, app-builder §13): the app ships no
+        // Gemini key. Default route is the DocsApp LLM proxy, which
+        // holds the key server-side; a user's own key in Settings
+        // bypasses the proxy and talks to Gemini directly. If the
+        // proxy reports its key dead (401/403), naming continues on
+        // the rule extractor and Home shows the update prompt; if the
+        // user's own key is rejected, Settings says to check it.
+        var refinedDoc: com.dzianisv.docsapp.core.ExtractedDoc? = null
+        if (ocrText.isNotBlank()) {
+            val userKey = settings.geminiApiKey.first()
+            if (userKey.isNotBlank()) {
+                when (val r = GeminiClient.refineDetailed(userKey, ocrText)) {
+                    is GeminiClient.RefineResult.Ok -> {
+                        refinedDoc = r.doc
+                        settings.setGeminiKeyRejected(false)
+                    }
+                    GeminiClient.RefineResult.KeyRejected ->
+                        settings.setGeminiKeyRejected(true)
+                    GeminiClient.RefineResult.Failed -> Unit
+                }
+            } else if (settings.aiServiceEnabled.first()) {
+                val base = proxyBaseUrlOverride?.takeIf { it.isNotBlank() }
+                    ?: settings.proxyBaseUrl.first()
+                        .ifBlank { com.dzianisv.docsapp.core.AiProxy.DEFAULT_URL }
+                when (val r = com.dzianisv.docsapp.core.ProxyClient.refine(base, ocrText, originalName)) {
+                    is GeminiClient.RefineResult.Ok -> {
+                        refinedDoc = r.doc
+                        settings.setProxyKeyDead(false)
+                    }
+                    GeminiClient.RefineResult.KeyRejected ->
+                        settings.setProxyKeyDead(true)
+                    GeminiClient.RefineResult.Failed -> Unit
+                }
+            }
+        }
+        if (refinedDoc != null) {
+            refinedDoc.let { refined ->
                 // Gemini output goes through the same word gate as the
                 // rule extractor (v0.1.12) — a refined name must not be
                 // symbol soup either. If both name parts were dropped,
@@ -1266,7 +1329,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveGeminiKey(value: String) {
-        viewModelScope.launch { settings.setGeminiApiKey(value) }
+        viewModelScope.launch {
+            settings.setGeminiApiKey(value)
+            // A freshly saved key has not been rejected yet.
+            settings.setGeminiKeyRejected(false)
+        }
     }
 
     fun saveFolder(uriString: String?) {

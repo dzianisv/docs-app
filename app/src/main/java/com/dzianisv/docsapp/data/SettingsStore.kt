@@ -22,6 +22,60 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[geminiKey] = value.trim() }
     }
 
+    // ---------------- v0.1.16: LLM proxy (app-builder §13) ----------------
+
+    private val proxyUrlKey = stringPreferencesKey("proxy_base_url")
+    private val proxyKeyDeadKey = booleanPreferencesKey("proxy_key_dead")
+    private val geminiKeyRejectedKey = booleanPreferencesKey("gemini_key_rejected")
+
+    /**
+     * Override for the built-in AI proxy base URL; "" = the production
+     * default (AiProxy.DEFAULT_URL). Settable from Settings plumbing —
+     * the instrumented tests point it at a local stub, never at the
+     * live proxy.
+     */
+    val proxyBaseUrl: Flow<String> = context.dataStore.data.map { it[proxyUrlKey] ?: "" }
+
+    suspend fun setProxyBaseUrl(value: String) {
+        context.dataStore.edit { it[proxyUrlKey] = value.trim() }
+    }
+
+    /**
+     * True once the proxy reports its server-side key dead (401/403):
+     * the app keeps naming on-device and shows the non-blocking
+     * "AI naming is unavailable — update DocsApp" prompt until a
+     * refinement succeeds again.
+     */
+    val proxyKeyDead: Flow<Boolean> = context.dataStore.data.map { it[proxyKeyDeadKey] ?: false }
+
+    suspend fun setProxyKeyDead(value: Boolean) {
+        context.dataStore.edit { it[proxyKeyDeadKey] = value }
+    }
+
+    /** True when the user's own Gemini key from Settings was rejected. */
+    val geminiKeyRejected: Flow<Boolean> =
+        context.dataStore.data.map { it[geminiKeyRejectedKey] ?: false }
+
+    suspend fun setGeminiKeyRejected(value: Boolean) {
+        context.dataStore.edit { it[geminiKeyRejectedKey] = value }
+    }
+
+    private val aiServiceEnabledKey = booleanPreferencesKey("ai_service_enabled")
+
+    /**
+     * The built-in AI naming service (the LLM proxy), default ON.
+     * Turning it off means document text never leaves the phone for
+     * naming: the on-device rule extractor does all naming. (A user's
+     * own Gemini key, when set, is a separate route the user opted
+     * into explicitly.)
+     */
+    val aiServiceEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[aiServiceEnabledKey] ?: true }
+
+    suspend fun setAiServiceEnabled(value: Boolean) {
+        context.dataStore.edit { it[aiServiceEnabledKey] = value }
+    }
+
     private val seenKey = stringPreferencesKey("discovery_seen_uris")
     private val discoveryDoneKey = stringPreferencesKey("discovery_done")
 

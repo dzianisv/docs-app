@@ -4,8 +4,9 @@ Last updated: 2026-12-29
 
 DocsApp is published by Vibe Technologies, LLC ("we", "us"). This policy
 explains what DocsApp does with your information. The short version:
-**DocsApp has no server, no account, and no analytics. Your documents
-are processed on your phone and stay on your phone.**
+**DocsApp has no account and no analytics, stores nothing on any
+server, and processes your documents on your phone. The one exception
+is AI naming (below), which you can turn off.**
 
 ## What the app accesses
 
@@ -26,15 +27,22 @@ are processed on your phone and stay on your phone.**
 
 - **On-device processing.** Text recognition (OCR), document
   classification, renaming and the search index all run on your device
-  using on-device machine learning (Google ML Kit). Your document
-  content is not uploaded to us — we operate no backend that could
-  receive it.
-- **Optional Gemini refinement (off by default).** If — and only if —
-  you enter your own Google AI Studio (Gemini) API key in Settings,
-  DocsApp sends a document's recognized text to Google's Gemini API
-  with your key to suggest a better category and name. That transfer is
-  governed by Google's API terms and privacy policy. Without a key,
-  this never happens. You can remove the key at any time in Settings.
+  using on-device machine learning (Google ML Kit).
+- **AI naming (the DocsApp AI service, on by default, can be turned
+  off).** To suggest a better category and file name, DocsApp sends a
+  document's recognized text to our naming service — a stateless
+  relay operated by Vibe Technologies, LLC — which forwards it to
+  Google's Gemini API and returns the suggestion. The relay keeps no
+  copy: it does not store or log document text, and neither do we.
+  The transfer to Google is governed by Google's API terms and
+  privacy policy. **You can turn AI naming off** in Settings
+  ("DocsApp AI service"): document text then never leaves your phone
+  for naming, and on-device rules do all the naming instead.
+- **Your own Gemini key (optional).** If you enter your own Google
+  AI Studio (Gemini) API key in Settings, DocsApp sends the
+  recognized text directly to Google's Gemini API with your key,
+  bypassing our naming service. You can remove the key at any time
+  in Settings.
 - **No advertising, no tracking.** DocsApp contains no ads, no
   analytics SDKs, no crash-reporting SDKs and no third-party trackers.
 
@@ -43,13 +51,13 @@ are processed on your phone and stay on your phone.**
 All app data (the document index, thumbnails and settings) lives in
 DocsApp's private storage on your device. Uninstalling DocsApp deletes
 it. Renamed document copies live in the library folder you chose and
-remain yours. Because we collect nothing on a server, there is no
-server-side data to delete.
+remain yours. Our naming service is stateless and retains nothing, so
+there is no server-side data to delete.
 
 ## Children
 
-DocsApp is a general-purpose document utility, not directed at
-children, and collects no data from anyone, including children.
+DocsApp is a general-purpose document utility and is not directed
+at children.
 
 ## Changes
 

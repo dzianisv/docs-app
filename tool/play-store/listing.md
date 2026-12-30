@@ -32,7 +32,7 @@ Scan documents, auto-name & search them — on-device OCR, private and offline.
 
 DocsApp is a document scanner that files your paperwork for you. Scan a receipt, contract, fine or certificate and this document scanner reads it on your phone, gives it a name you can actually find later — Receipt_2026-12-03_Costco_124-50 — and indexes the full text so any document is one search away.
 
-No account. No DocsApp cloud. OCR and classification run on-device, so your documents stay on your phone.
+No account, nothing to sign up for. OCR runs on-device and your documents stay on your phone.
 
 WHAT IT DOES
 • Document scanner with auto-crop, grayscale and B&W filters, multi-page PDFs
@@ -40,7 +40,7 @@ WHAT IT DOES
 • Your existing documents, listed automatically: DocsApp shows the document files already on your phone (PDFs, Office files) in one grid, reads them in the background, classifies and indexes them — photos and screenshots are never mixed in
 • Full-text search across every scanned page, with the matching snippet shown for each result
 • Sign documents: draw your signature or use a photo of it, place it on the page, save a signed copy — the original stays untouched
-• Optional AI refinement with your own free Gemini key; without a key, on-device rules do the naming
+• AI naming built in — no key to paste, no setup; or bring your own free Gemini key, or turn AI off and let on-device rules do the naming
 
 PERFECT FOR
 • Receipts and expenses you need at tax time
@@ -52,7 +52,7 @@ DESIGNED LIKE PAPER
 The whole app looks hand-drawn on paper — black ink on white, no ads, no feeds, nothing competing with your documents.
 
 PRIVATE BY DESIGN
-Scanning, OCR and the search index never leave your device. There is no DocsApp server and nothing to sign up for. The only optional exception is yours: if you add your own Gemini key, document text is sent to Google's Gemini API to refine a name — off by default, your key, your choice.
+Scanning, OCR and the search index never leave your device, and there is nothing to sign up for. AI naming sends a document's text through our stateless naming relay to Google's Gemini API — the relay stores and logs nothing — and you can turn it off in Settings to keep every byte on your phone. Prefer your own Gemini key? Add it in Settings and the app talks to Google directly.
 
 Scan it, name it, find it again. Download DocsApp and clear the paper pile today.
 

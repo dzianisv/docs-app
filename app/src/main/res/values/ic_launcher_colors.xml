@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The app's paper white (wireframe style): the launcher mark is
+         black line art on white. -->
+    <color name="ic_launcher_background">#FFFFFF</color>
+</resources>
