@@ -317,9 +317,10 @@ fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntit
     ) { uris -> vm.ingestUris(uris) }
 
     fun requestDiscovery() {
-        // Listing-only refresh of the Home grid (the v0.1.4 behaviour of
-        // silently doing nothing without a pre-granted permission is gone:
-        // permissions are handled by the first-launch onboarding).
+        // Refresh of the Home grid + auto-processing of everything new
+        // (v0.1.14). Permissions are handled by the first-launch
+        // onboarding — the v0.1.4 behaviour of silently doing nothing
+        // without a pre-granted permission is gone.
         vm.rescan(manual = true)
     }
 
@@ -409,6 +410,7 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, o
     val unreadable = doc.ocrText.isBlank()
     val isImage = doc.filename.substringAfterLast('.', "").lowercase() in
         setOf("jpg", "jpeg", "png", "webp")
+    val isPdf = doc.filename.endsWith(".pdf", true)
     // Low-confidence state (v0.1.12): the OCR read something, but the
     // pipeline barely trusts it. Say so plainly and offer the same way
     // out as the could-not-read state, instead of presenting a junk
@@ -428,14 +430,17 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, o
             supportingContent = {
                 when {
                     unreadable -> {
-                        // Could-not-read state (wireframe screen 11) for
-                        // images; Office/text files carry no OCR text by
-                        // design — they are named from the file name.
+                        // Could-not-read state (wireframe screen 11):
+                        // images and PDFs both went through OCR and gave
+                        // nothing — say so and offer Rescan / Name
+                        // manually below. Other files (rare Office types
+                        // without extractable text) are named from the
+                        // file name.
                         Text(
-                            if (isImage) {
-                                "No text found — photo may be blurry."
-                            } else {
-                                "Named from the file name — tap Edit name to adjust."
+                            when {
+                                isImage -> "No text found — photo may be blurry."
+                                isPdf -> "No text found in the first ${com.dzianisv.docsapp.core.Ocr.PDF_PAGE_CAP} pages — it may be handwriting or scanned images."
+                                else -> "Named from the file name — tap Edit name to adjust."
                             }
                         )
                     }
@@ -535,7 +540,11 @@ fun ExplorerScreen(
     onViewDoc: (DocEntity) -> Unit,
     onEdit: (DocEntity) -> Unit
 ) {
-    val accepted by vm.accepted.collectAsState()
+    // Search covers the WHOLE index (v0.1.14): until now only ACCEPTED
+    // docs were searched, so a processed document sitting in the Inbox
+    // was invisible to search — the index looked empty until every doc
+    // had been manually accepted.
+    val accepted by vm.indexed.collectAsState()
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<String?>(null) }
@@ -646,7 +655,12 @@ fun ExplorerScreen(
                     headlineContent = { Text(doc.filename, fontFamily = FontFamily.Monospace, modifier = Modifier.testTag("explorer_name_${doc.id}")) },
                     supportingContent = {
                         Column {
-                            Text(listOfNotNull(doc.isoDate, doc.issuer, doc.amount?.let { "$$it" }).joinToString(" · "))
+                            Text(
+                                listOfNotNull(
+                                    if (doc.status == DocEntity.STATUS_PENDING) "In inbox" else null,
+                                    doc.isoDate, doc.issuer, doc.amount?.let { "$$it" }
+                                ).joinToString(" · ")
+                            )
                             if (snippet != null) {
                                 Text(snippet, modifier = Modifier.testTag("snippet_${doc.id}"))
                             }
@@ -727,6 +741,10 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
     val lastScanCount by vm.lastScanCount.collectAsState()
     val purgedPhotos by vm.purgedPhotosCount.collectAsState()
     val purgedText by vm.purgedTextCount.collectAsState()
+    val pendingDocs by vm.pending.collectAsState()
+    val acceptedDocs by vm.accepted.collectAsState()
+    val failedDocs by vm.failedFound.collectAsState()
+    val processingState by vm.processing.collectAsState()
     val context = LocalContext.current
     var keyText by remember(key) { mutableStateOf(key) }
 
@@ -769,6 +787,28 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
                 onClick = { vm.rescan(manual = true) },
                 modifier = Modifier.fillMaxWidth().testTag("settings_rescan_button")
             ) { Text("Rescan phone for documents") }
+            // Pipeline counts (v0.1.14): found / awaiting review / in
+            // library / could not read — plus live progress while the
+            // queue runs. Silent non-processing was the defect; the
+            // numbers are always on this screen.
+            val couldNotRead = pendingDocs.count { it.ocrText.isBlank() } + failedDocs.size
+            ListItem(
+                headlineContent = { Text("Index") },
+                supportingContent = {
+                    Text(
+                        "Found ${if (lastScanCount >= 0) lastScanCount else 0} · " +
+                            "Awaiting review ${pendingDocs.size} · " +
+                            "In library ${acceptedDocs.size} · " +
+                            "Could not read $couldNotRead" +
+                            if (processingState.active) {
+                                " · Processing ${processingState.done} of ${processingState.total}…"
+                            } else {
+                                ""
+                            }
+                    )
+                },
+                modifier = Modifier.testTag("settings_pipeline_counts")
+            )
             if (purgedPhotos > 0) {
                 ListItem(
                     headlineContent = { Text("Photos removed from the index") },
@@ -1064,6 +1104,7 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
 
     val access = remember(resumeTick, folder) { hasAnyAccess(context, folder) }
     val busy by vm.busy.collectAsState()
+    val processing by vm.processing.collectAsState()
     var sortMode by remember { mutableStateOf(0) } // 0 = Date, 1 = Name, 2 = Amount
     var listMode by remember { mutableStateOf(false) }
     val sortedItems = remember(gridItemsList, sortMode) {
@@ -1200,10 +1241,22 @@ fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> 
             }
         }
         if (busy) {
-            // Processing state (wireframe screen 11).
+            // Processing state (wireframe screen 11): the auto-processing
+            // queue is working through the phone's documents — say how
+            // far it is and on what, never just spin (v0.1.14).
             ListItem(
                 headlineContent = { Text("Reading text…") },
-                supportingContent = { Text("OCR is running on a document. It will appear here when ready.") },
+                supportingContent = {
+                    Text(
+                        if (processing.active && processing.total > 0) {
+                            "Processing ${minOf(processing.done + 1, processing.total)} of ${processing.total}" +
+                                (processing.currentName?.let { " — $it" } ?: "")
+                        } else {
+                            "OCR is running on a document. It will appear here when ready."
+                        },
+                        modifier = Modifier.testTag("processing_counts")
+                    )
+                },
                 modifier = Modifier.testTag("processing_state")
             )
             LinearProgressIndicator(Modifier.fillMaxWidth())
