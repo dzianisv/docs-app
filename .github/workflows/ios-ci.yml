@@ -1,0 +1,92 @@
+name: iOS CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-screenshot:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode + simulators
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available | grep -i iphone | head -5
+
+      - name: Install XcodeGen
+        run: which xcodegen || brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build + UI tests (screenshot inventory)
+        run: |
+          xcodebuild test \
+            -project ios/DocsApp.xcodeproj \
+            -scheme DocsApp \
+            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
+            -resultBundlePath TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee /tmp/xcodebuild.log | tail -40
+          test ${PIPESTATUS[0]} -eq 0
+
+      - name: Extract screenshots from the result bundle
+        if: always()
+        run: |
+          mkdir -p /tmp/attachments docs/smoke-screenshots-ios
+          xcrun xcresulttool export attachments \
+            --path TestResults.xcresult \
+            --output-path /tmp/attachments || true
+          python3 - << 'PYEOF'
+          import json, os, shutil, glob
+          manifest = "/tmp/attachments/manifest.json"
+          copied = 0
+          if os.path.exists(manifest):
+              data = json.load(open(manifest))
+              entries = data if isinstance(data, list) else data.get("tests", [])
+              for entry in entries:
+                  for att in entry.get("attachments", []):
+                      name = att.get("suggestedHumanReadableName") or att.get("exportedFileName", "")
+                      src = os.path.join("/tmp/attachments", att.get("exportedFileName", ""))
+                      if not name or not os.path.exists(src):
+                          continue
+                      base = os.path.basename(name)
+                      if not base.endswith(".png"):
+                          base += ".png"
+                      shutil.copy(src, os.path.join("docs/smoke-screenshots-ios", base))
+                      copied += 1
+          print(f"copied {copied} screenshots")
+          PYEOF
+          ls -la docs/smoke-screenshots-ios/
+
+      - name: Commit screenshot inventory
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/smoke-screenshots-ios
+          if git diff --cached --quiet; then
+            echo "no screenshot changes"
+          else
+            git commit -m "iOS screenshot inventory from CI run $GITHUB_RUN_ID [skip ci]"
+            git push origin HEAD:main
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-test-results
+          path: |
+            TestResults.xcresult
+            docs/smoke-screenshots-ios
+          retention-days: 14

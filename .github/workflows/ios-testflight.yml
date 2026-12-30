@@ -1,0 +1,109 @@
+name: iOS TestFlight
+
+# Dispatch-only (app-builder §16). Activates when the Apple
+# Developer enrolment exists AND the App Store Connect API key is
+# stored as repo secrets:
+#   APPSTORE_CONNECT_API_KEY_ID    e.g. 2X9R4HXF34
+#   APPSTORE_CONNECT_ISSUER_ID     the ASC issuer UUID
+#   APPSTORE_CONNECT_API_KEY_P8    base64 of the .p8 private key
+#   APPLE_TEAM_ID                  10-char team id
+# Until then the preflight step fails the run and names exactly
+# what is missing. The .p8 is written to disk only inside the
+# runner and never logged (§13 custody rules).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: macos-15
+    env:
+      ASC_KEY_ID: ${{ secrets.APPSTORE_CONNECT_API_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.APPSTORE_CONNECT_ISSUER_ID }}
+      ASC_KEY_P8_B64: ${{ secrets.APPSTORE_CONNECT_API_KEY_P8 }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - name: Preflight — required secrets
+        run: |
+          missing=""
+          [ -z "$ASC_KEY_ID" ] && missing="$missing APPSTORE_CONNECT_API_KEY_ID"
+          [ -z "$ASC_ISSUER_ID" ] && missing="$missing APPSTORE_CONNECT_ISSUER_ID"
+          [ -z "$ASC_KEY_P8_B64" ] && missing="$missing APPSTORE_CONNECT_API_KEY_P8"
+          [ -z "$APPLE_TEAM_ID" ] && missing="$missing APPLE_TEAM_ID"
+          if [ -n "$missing" ]; then
+            echo "::error::TestFlight upload is gated — missing repo secrets:$missing"
+            echo "Needs: an active Apple Developer Program membership, the DocsApp"
+            echo "record created once in App Store Connect, and an ASC API key"
+            echo "stored in Bitwarden SM shared_infra as APPSTORE_CONNECT_API_KEY_P8"
+            echo "and mirrored into this repo's secrets (app-builder §16)."
+            exit 1
+          fi
+          echo "All ASC secrets present."
+
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: which xcodegen || brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Write ASC API key
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          echo "$ASC_KEY_P8_B64" | base64 --decode > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+          chmod 600 ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+
+      - name: Archive
+        run: |
+          xcodebuild archive \
+            -project ios/DocsApp.xcodeproj \
+            -scheme DocsApp \
+            -destination 'generic/platform=iOS' \
+            -archivePath /tmp/DocsApp.xcarchive \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID"
+
+      - name: Export .ipa
+        run: |
+          sed -i '' "s/TEAMID_PLACEHOLDER/$APPLE_TEAM_ID/" ios/ExportOptions.plist
+          xcodebuild -exportArchive \
+            -archivePath /tmp/DocsApp.xcarchive \
+            -exportPath /tmp/export \
+            -exportOptionsPlist ios/ExportOptions.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          ls -la /tmp/export
+
+      - name: Upload to TestFlight
+        run: |
+          IPA=$(ls /tmp/export/*.ipa | head -1)
+          echo "uploading $IPA"
+          xcrun altool --upload-app -f "$IPA" -t ios \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+
+      - name: Assign to internal testers
+        run: |
+          # Internal-group assignment via fastlane pilot when
+          # available; internal testers are App Store Connect team
+          # members, so a freshly uploaded build is also assignable
+          # by hand in TestFlight in one click if this step is
+          # skipped.
+          if command -v fastlane >/dev/null 2>&1; then
+            export ASC_KEY_PATH=~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+            fastlane pilot distribute \
+              --api-key "{\"key_id\":\"$ASC_KEY_ID\",\"issuer_id\":\"$ASC_ISSUER_ID\",\"key_filepath\":\"$ASC_KEY_PATH\"}" \
+              --groups "Internal" --distribute-external false || \
+              echo "pilot distribute skipped/failed — assign the build to the Internal group in App Store Connect."
+          else
+            echo "fastlane not present — assign the build to the Internal group in App Store Connect."
+          fi
