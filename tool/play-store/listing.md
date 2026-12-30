@@ -7,9 +7,14 @@ listing back in a fresh edit. The older `fastlane/metadata/android/en-US/`
 files are superseded by this file (ASO pass of 2026-12-24 consolidated
 here 2026-12-29 after a `growth-aso` pass, then the `aso` skill pass).
 
-STATUS 2026-12-29: NOT applied — publishing is on hold until the
-v0.1.14 fix build verifies (Den's fix-first order). Apply on the
-publish go.
+STATUS 2026-12-29: NOT applied — blocked on the owner gate, not on
+readiness. The publish was fired on Den's go (workflow run 52679483794,
+tag v0.1.15, versionCode 16): every step up to the Play upload passed,
+and the upload failed with "Package not found: com.dzianisv.docsapp" —
+the Play Console app record does not exist yet and the Publisher API
+cannot create it (verified directly: edits.insert -> 404). Once Den
+creates the app record in Play Console, apply this listing in the same
+edit as the internal-track release and verify by readback.
 
 ## Title (30 chars max)
 
