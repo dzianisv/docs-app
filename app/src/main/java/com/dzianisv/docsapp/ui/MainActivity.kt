@@ -12,12 +12,14 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -27,9 +29,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -38,6 +42,10 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
@@ -51,6 +59,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -82,8 +92,11 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -99,6 +112,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -146,7 +160,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun DocsAppApp(vm: AppViewModel) {
     DocsAppTheme {
+        // Wireframes v5: TWO tabs only — 0 = Documents, 1 = Settings.
+        // Scan is an action (the raised center button), not a tab.
         var tab by remember { mutableStateOf(0) }
+        var selectionMode by remember { mutableStateOf(false) }
         val busy by vm.busy.collectAsState()
         val message by vm.message.collectAsState()
         val snackbar = remember { SnackbarHostState() }
@@ -167,7 +184,6 @@ fun DocsAppApp(vm: AppViewModel) {
         var editTarget by remember { mutableStateOf<DocEntity?>(null) }
         var viewDoc by remember { mutableStateOf<DocEntity?>(null) }
         var textDoc by remember { mutableStateOf<DocEntity?>(null) }
-        val reviewActive by vm.reviewActive.collectAsState()
         val acceptedDocs by vm.accepted.collectAsState()
         val pendingDocs by vm.pending.collectAsState()
         // Overlay screens hold a DocEntity snapshot; always resolve it against
@@ -218,49 +234,128 @@ fun DocsAppApp(vm: AppViewModel) {
             )
             return@DocsAppTheme
         }
-        if (reviewActive) {
-            ScanReviewScreen(vm = vm, onDone = { tab = 1 })
-            return@DocsAppTheme
+        // The scanner launcher is hoisted here (v0.1.21): the center
+        // Scan button must work from ANY tab. A finished scan goes
+        // straight into the pipeline — no scan-review screen — and
+        // lands as a proposal in Needs review on Documents. Cancel /
+        // non-OK does nothing: no state change, no message.
+        val context = LocalContext.current
+        val scanLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.StartIntentSenderForResult()
+        ) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
+                val pageUris = scanResult?.pages?.map { it.imageUri } ?: emptyList()
+                if (pageUris.isNotEmpty()) {
+                    vm.ingestScannedPages(pageUris)
+                    tab = 0
+                } else {
+                    scanResult?.pdf?.uri?.let {
+                        vm.ingestUris(listOf(it), DocEntity.SOURCE_SCAN)
+                        tab = 0
+                    }
+                }
+            }
         }
+        var documentsMenuOpen by remember { mutableStateOf(false) }
         val navColors = sketchNavItemColors()
         Scaffold(
             topBar = {
-                TopAppBar(colors = sketchTopAppBarColors(), title = { Text(listOf("Home", "Inbox", "Explorer", "Settings")[tab]) })
+                TopAppBar(
+                    colors = sketchTopAppBarColors(),
+                    title = { Text(if (tab == 0) "Documents" else "Settings") },
+                    actions = {
+                        if (tab == 0) {
+                            IconButton(
+                                onClick = { documentsMenuOpen = true },
+                                modifier = Modifier.testTag("documents_menu")
+                            ) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "Documents menu")
+                            }
+                            DropdownMenu(
+                                expanded = documentsMenuOpen,
+                                onDismissRequest = { documentsMenuOpen = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Rescan phone") },
+                                    onClick = {
+                                        documentsMenuOpen = false
+                                        vm.rescan(manual = true)
+                                    },
+                                    modifier = Modifier.testTag("documents_menu_rescan")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Select multiple") },
+                                    onClick = {
+                                        documentsMenuOpen = false
+                                        selectionMode = true
+                                    },
+                                    modifier = Modifier.testTag("documents_menu_select")
+                                )
+                            }
+                        }
+                    }
+                )
             },
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
                 NavigationBar(containerColor = PaperWhite, tonalElevation = 0.dp) {
                     NavigationBarItem(colors = navColors,
                         selected = tab == 0, onClick = { tab = 0 },
-                        icon = { Icon(Icons.Filled.Home, contentDescription = "Home") },
-                        label = { Text("Home") }
-                    )
-                    NavigationBarItem(colors = navColors,
-                        selected = tab == 1, onClick = { tab = 1 },
                         icon = {
-                            // Wireframe screen 2: the Inbox tab carries
-                            // its pending count as a badge ("Inbox · 2").
+                            // Wireframes v5, frame 2: the Documents tab
+                            // carries its pending count as a badge.
                             BadgedBox(badge = {
                                 if (pendingDocs.isNotEmpty()) {
-                                    Badge(modifier = Modifier.testTag("inbox_badge")) {
+                                    Badge(modifier = Modifier.testTag("documents_badge")) {
                                         Text("${pendingDocs.size}")
                                     }
                                 }
                             }) {
-                                Icon(Icons.Filled.ReceiptLong, contentDescription = "Inbox")
+                                Icon(Icons.Filled.Description, contentDescription = "Documents")
                             }
                         },
-                        label = { Text("Inbox") }
+                        label = { Text("Documents") },
+                        modifier = Modifier.testTag("tab_documents")
                     )
+                    // Raised center Scan button (wireframes v5): a
+                    // circular black 56dp button with a ring border,
+                    // lifted above the bar, "Scan" label under it.
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .offset(y = (-14).dp)
+                                .size(56.dp)
+                                .testTag("scan_button")
+                                .clickable {
+                                    startScanner(context) { req -> scanLauncher.launch(req) }
+                                }
+                                .background(PaperWhite, CircleShape)
+                                .border(2.dp, Ink, CircleShape)
+                                .padding(4.dp)
+                                .background(Ink, CircleShape)
+                        ) {
+                            Icon(
+                                Icons.Filled.DocumentScanner,
+                                contentDescription = "Scan",
+                                tint = PaperWhite
+                            )
+                        }
+                        Text(
+                            "Scan",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.offset(y = (-10).dp)
+                        )
+                    }
                     NavigationBarItem(colors = navColors,
-                        selected = tab == 2, onClick = { tab = 2 },
-                        icon = { Icon(Icons.Filled.Search, contentDescription = "Explorer") },
-                        label = { Text("Explorer") }
-                    )
-                    NavigationBarItem(colors = navColors,
-                        selected = tab == 3, onClick = { tab = 3 },
+                        selected = tab == 1, onClick = { tab = 1 },
                         icon = { Icon(Icons.Filled.Settings, contentDescription = "Settings") },
-                        label = { Text("Settings") }
+                        label = { Text("Settings") },
+                        modifier = Modifier.testTag("tab_settings")
                     )
                 }
             }
@@ -268,13 +363,13 @@ fun DocsAppApp(vm: AppViewModel) {
             Column(Modifier.fillMaxSize().padding(padding)) {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 when (tab) {
-                    0 -> HomeScreen(vm, goInbox = { tab = 1 }, onViewDoc = { viewDoc = it })
-                    1 -> InboxScreen(vm, onSign = { signTarget = it }, onEdit = { editTarget = it })
-                    2 -> ExplorerScreen(
+                    0 -> DocumentsScreen(
                         vm,
-                        onSign = { signTarget = it },
                         onViewDoc = { viewDoc = it },
-                        onEdit = { editTarget = it }
+                        onSign = { signTarget = it },
+                        onEdit = { editTarget = it },
+                        selectionMode = selectionMode,
+                        onExitSelection = { selectionMode = false }
                     )
                     else -> SettingsScreen(vm, onDrawSignature = { showPad = true }, signatureVersion = signatureVersion)
                 }
@@ -305,118 +400,592 @@ private val IMPORT_MIMES = arrayOf(
     "application/epub+zip"
 )
 
-@Composable
-fun InboxScreen(vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntity) -> Unit) {
-    val pending by vm.pending.collectAsState()
-    val context = LocalContext.current
+// ---------------- Documents (wireframes v5, frame 2) ----------------
 
-    val scanLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
-            val pageUris = scanResult?.pages?.map { it.imageUri } ?: emptyList()
-            if (pageUris.isNotEmpty()) {
-                // Wireframe screen 8: pages go to the review screen first.
-                vm.beginScanReview(pageUris)
-            } else {
-                scanResult?.pdf?.uri?.let { vm.ingestUris(listOf(it), DocEntity.SOURCE_SCAN) }
+/**
+ * THE Documents tab (v0.1.21, wireframes v5): Home + Inbox + Explorer
+ * merged into one screen. One search field covers the whole index
+ * (Needs review proposals included); below it, the controls row, the
+ * Needs review section (proposals are reviewed inline, on cards), and
+ * the Library grid/list. Rescans on entry and on every resume — new
+ * files appear with no import step.
+ */
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun DocumentsScreen(
+    vm: AppViewModel,
+    onViewDoc: (DocEntity) -> Unit,
+    onSign: (DocEntity) -> Unit,
+    onEdit: (DocEntity) -> Unit,
+    selectionMode: Boolean,
+    onExitSelection: () -> Unit
+) {
+    val gridItemsList by vm.gridItems.collectAsState()
+    val pending by vm.pending.collectAsState()
+    val indexed by vm.indexed.collectAsState()
+    val folder by vm.folderUri.collectAsState()
+    val busy by vm.busy.collectAsState()
+    val processing by vm.processing.collectAsState()
+    val proxyKeyDead by vm.proxyKeyDead.collectAsState()
+    val context = LocalContext.current
+    var resumeTick by remember { mutableStateOf(0) }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+                vm.rescan()
             }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    LaunchedEffect(Unit) { vm.rescan() }
 
     val pickLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris -> vm.ingestUris(uris) }
+    val folderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (e: Exception) { /* folder still usable this session */ }
+            vm.saveFolder(uri.toString())
+            vm.rescan()
+        }
+    }
 
-    fun requestDiscovery() {
-        // Refresh of the Home grid + auto-processing of everything new
-        // (v0.1.14). Permissions are handled by the first-launch
-        // onboarding — the v0.1.4 behaviour of silently doing nothing
-        // without a pre-granted permission is gone.
-        vm.rescan(manual = true)
+    val access = remember(resumeTick, folder) { hasAnyAccess(context, folder) }
+
+    var query by remember { mutableStateOf("") }
+    var categoryFilter by remember { mutableStateOf<String?>(null) }
+    var sortMode by remember { mutableStateOf(0) } // 0 = Date, 1 = Name, 2 = Amount
+    var listMode by remember { mutableStateOf(false) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
+    var categoryMenuOpen by remember { mutableStateOf(false) }
+    val selected = remember { mutableStateListOf<String>() }
+    var confirmDeleteSelected by remember { mutableStateOf(false) }
+    var longPressed by remember { mutableStateOf<GridItem?>(null) }
+
+    val searching = query.isNotBlank()
+
+    // Search results: the WHOLE index (pending + accepted), every query
+    // term matched against name / OCR text / fields, plus the category
+    // filter. A pending hit is badged "In review" (the old Explorer hid
+    // those docs entirely).
+    val searchResults = remember(indexed, query, categoryFilter) {
+        if (!searching) {
+            emptyList()
+        } else {
+            indexed.filter { doc ->
+                (categoryFilter == null || doc.category == categoryFilter) &&
+                    com.dzianisv.docsapp.core.Snippet.matchesAll(
+                        query, doc.filename, doc.ocrText, doc.issuer, doc.category, doc.isoDate, doc.amount
+                    )
+            }
+        }
+    }
+
+    // Library: the merged grid items EXCLUDING docs still in Needs
+    // review, then the category filter (unindexed device files have no
+    // category — hidden while a filter is set), then the sort.
+    val libraryItems = remember(gridItemsList, categoryFilter, sortMode) {
+        val base = gridItemsList.filter { item ->
+            item.doc?.status != DocEntity.STATUS_PENDING &&
+                (categoryFilter == null || (item.doc != null && item.doc.category == categoryFilter))
+        }
+        when (sortMode) {
+            1 -> base.sortedBy { it.name.lowercase() }
+            2 -> base.sortedByDescending {
+                it.doc?.amount?.replace("$", "")?.replace(",", "")?.toDoubleOrNull() ?: -1.0
+            }
+            else -> base
+        }
+    }
+
+    fun toggleSelected(item: GridItem) {
+        if (selected.contains(item.key)) selected.remove(item.key) else selected.add(item.key)
+    }
+
+    fun openItem(item: GridItem) {
+        val doc = item.doc
+        when {
+            selectionMode -> toggleSelected(item)
+            doc != null && doc.status == DocEntity.STATUS_ACCEPTED -> onViewDoc(doc)
+            doc != null -> Unit // pending docs are reviewed inline in Needs review, not opened from the library
+            item.found != null -> vm.ingestFound(item.found)
+        }
+    }
+
+    fun deleteItem(item: GridItem) {
+        val doc = item.doc
+        when {
+            doc != null && doc.status == DocEntity.STATUS_ACCEPTED -> vm.deleteAccepted(doc)
+            doc != null -> vm.deletePending(doc)
+            item.found != null -> vm.hideFound(item.found)
+        }
     }
 
     LazyColumn(Modifier.fillMaxSize()) {
+        if (proxyKeyDead) {
+            item {
+                // AI revocation state (v0.1.16, app-builder §13): the
+                // proxy's server-side key is dead. Naming keeps working
+                // on-device; this prompt is non-blocking and links to
+                // the store listing, because the fix arrives as an app
+                // update (or a server-side key rotation, which clears
+                // this state on the next successful refinement).
+                Column(
+                    Modifier
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .testTag("ai_update_prompt")
+                ) {
+                    ListItem(
+                        headlineContent = { Text("AI naming is unavailable") },
+                        supportingContent = {
+                            Text("Documents are still named on this phone. Update DocsApp to restore AI naming.")
+                        }
+                    )
+                    Button(
+                        onClick = {
+                            try {
+                                context.startActivity(
+                                    Intent(
+                                        Intent.ACTION_VIEW,
+                                        Uri.parse(com.dzianisv.docsapp.core.AiProxy.PLAY_URL)
+                                    )
+                                )
+                            } catch (e: Exception) { /* no browser — prompt stays visible */ }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("ai_update_button")
+                    ) { Text("Update DocsApp") }
+                }
+            }
+        }
         item {
-            ListItem(
-                headlineContent = { Text("Scan or import a document") },
-                supportingContent = { Text("It gets a readable name and is indexed for search.") }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = { Text("Search all docs — text, issuer, amount") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("search_field")
             )
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                Text("Filters (B&W, grayscale) and cleanup are available inside the scanner screen.")
-                Button(
-                    onClick = {
-                        val options = GmsDocumentScannerOptions.Builder()
-                            .setGalleryImportAllowed(true)
-                            .setPageLimit(20)
-                            .setResultFormats(
-                                GmsDocumentScannerOptions.RESULT_FORMAT_PDF,
-                                GmsDocumentScannerOptions.RESULT_FORMAT_JPEG
-                            )
-                            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
-                            .build()
-                        val activity = context as Activity
-                        GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
-                            .addOnSuccessListener { intentSender ->
-                                scanLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-                            }
+        }
+        if (searching) {
+            item {
+                // Wireframe frame 4: the count line says what was searched.
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            "${searchResults.size} results · searched OCR text + fields of ${indexed.size} docs",
+                            modifier = Modifier.testTag("search_count")
+                        )
+                    }
+                )
+            }
+            if (searchResults.isEmpty()) {
+                item {
+                    // No-match state (wireframe frame 4 / states frame).
+                    ListItem(
+                        headlineContent = { Text("Nothing found for '$query'") },
+                        supportingContent = { Text("Try fewer words, or Rescan.") },
+                        modifier = Modifier.testTag("search_empty")
+                    )
+                    OutlinedButton(
+                        border = SketchBorder,
+                        onClick = { vm.discoverNew() },
+                        modifier = Modifier.padding(horizontal = 16.dp).testTag("search_rescan")
+                    ) { Text("Rescan") }
+                }
+            }
+            items(searchResults, key = { it.id }) { doc ->
+                val snippet = com.dzianisv.docsapp.core.Snippet.around(doc.ocrText, query)
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            doc.filename, fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.testTag("explorer_name_${doc.id}")
+                        )
                     },
-                    modifier = Modifier.fillMaxWidth().testTag("scan_button")
+                    supportingContent = {
+                        Column {
+                            Text(
+                                listOfNotNull(
+                                    doc.isoDate, doc.issuer, doc.amount?.let { "$$it" }
+                                ).joinToString(" · ")
+                            )
+                            if (doc.status == DocEntity.STATUS_PENDING) {
+                                Text("In review — waiting in Needs review")
+                            }
+                            if (snippet != null) {
+                                Text(snippet, modifier = Modifier.testTag("snippet_${doc.id}"))
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .clickable {
+                            if (doc.status == DocEntity.STATUS_PENDING) {
+                                // Jump back to the review section: clearing
+                                // the query returns to the full Documents
+                                // view with Needs review on top.
+                                query = ""
+                            } else {
+                                onViewDoc(doc)
+                            }
+                        }
+                        .testTag("explorer_item_${doc.id}")
+                )
+            }
+        } else {
+            // ---- Controls row (wireframe frame 2) ----
+            item {
+                androidx.compose.foundation.layout.Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.PhotoCamera, contentDescription = null)
-                    Text("Scan document")
+                    Text(
+                        "${libraryItems.size + pending.size} docs",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("home_count")
+                    )
+                    Box {
+                        TextButton(
+                            onClick = { sortMenuOpen = true },
+                            modifier = Modifier.testTag("sort_dropdown")
+                        ) {
+                            Text("Sort: ${listOf("Date", "Name", "Amount")[sortMode]} ▾")
+                        }
+                        DropdownMenu(
+                            expanded = sortMenuOpen,
+                            onDismissRequest = { sortMenuOpen = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Date") },
+                                onClick = { sortMode = 0; sortMenuOpen = false },
+                                modifier = Modifier.testTag("sort_date")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Name") },
+                                onClick = { sortMode = 1; sortMenuOpen = false },
+                                modifier = Modifier.testTag("sort_name")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Amount") },
+                                onClick = { sortMode = 2; sortMenuOpen = false },
+                                modifier = Modifier.testTag("sort_amount")
+                            )
+                        }
+                    }
+                    Box {
+                        TextButton(
+                            onClick = { categoryMenuOpen = true },
+                            modifier = Modifier.testTag("filter_category_dropdown")
+                        ) {
+                            Text("Category: ${categoryFilter ?: "All"} ▾")
+                        }
+                        DropdownMenu(
+                            expanded = categoryMenuOpen,
+                            onDismissRequest = { categoryMenuOpen = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("All") },
+                                onClick = { categoryFilter = null; categoryMenuOpen = false },
+                                modifier = Modifier.testTag("filter_category_option_all")
+                            )
+                            Categories.ALL.forEach { category ->
+                                DropdownMenuItem(
+                                    text = { Text(category) },
+                                    onClick = { categoryFilter = category; categoryMenuOpen = false },
+                                    modifier = Modifier.testTag("filter_category_option_$category")
+                                )
+                            }
+                        }
+                    }
+                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { listMode = false }, modifier = Modifier.testTag("home_view_grid")) {
+                        Icon(Icons.Filled.GridView, contentDescription = "Grid view")
+                    }
+                    IconButton(onClick = { listMode = true }, modifier = Modifier.testTag("home_view_list")) {
+                        Icon(Icons.Filled.ViewList, contentDescription = "List view")
+                    }
+                    OutlinedButton(
+                        border = SketchBorder,
+                        onClick = { pickLauncher.launch(IMPORT_MIMES) },
+                        modifier = Modifier.testTag("home_import_button")
+                    ) {
+                        Icon(Icons.Filled.Image, contentDescription = null)
+                        Text("Import", Modifier.padding(start = 4.dp))
+                    }
                 }
-                OutlinedButton(
-                    border = SketchBorder,
-                    onClick = { pickLauncher.launch(IMPORT_MIMES) },
-                    modifier = Modifier.fillMaxWidth().testTag("import_button")
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Text("Import file")
-                }
-                OutlinedButton(
-                    border = SketchBorder,
-                    onClick = { requestDiscovery() },
-                    modifier = Modifier.fillMaxWidth().testTag("rescan_button")
-                ) {
-                    Icon(Icons.Filled.Search, contentDescription = null)
-                    Text("Rescan phone for documents")
-                }
+            }
+            item {
                 // Debug builds only: the sample-receipt entry point is
                 // defined in src/debug; the release source set defines
                 // it as an empty composable, so no sample/demo
-                // affordance ships in the release APK (v0.1.12 — Den's
-                // v0.1.6 phone screenshot showed "Try sample receipt"
-                // in the production Inbox).
-                SampleEntryButton(vm)
+                // affordance ships in the release APK (v0.1.12).
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    SampleEntryButton(vm)
+                }
+            }
+            if (selectionMode) {
+                item {
+                    androidx.compose.foundation.layout.Row(
+                        Modifier.padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("${selected.size} selected")
+                        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                        TextButton(
+                            onClick = { confirmDeleteSelected = true },
+                            modifier = Modifier.testTag("selection_delete")
+                        ) { Text("Delete") }
+                        TextButton(
+                            onClick = { selected.clear(); onExitSelection() },
+                            modifier = Modifier.testTag("selection_done")
+                        ) { Text("Done") }
+                    }
+                }
+            }
+            // ---- Needs review ----
+            // The section exists only while something awaits review or
+            // the queue is running — no placeholder (wireframes v5).
+            if (pending.isNotEmpty() || processing.active || busy) {
+                item {
+                    androidx.compose.foundation.layout.Row(
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Needs review (${pending.size})",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                        // Batch state (wireframe states frame): one tap
+                        // accepts every proposal at least 95% confident.
+                        if (pending.any { it.confidence >= 0.95 }) {
+                            Button(
+                                onClick = { vm.acceptAllHighConfidence() },
+                                modifier = Modifier.testTag("accept_all")
+                            ) { Text("Accept all 95%+") }
+                        }
+                    }
+                }
+                if (busy) {
+                    item {
+                        // Processing state (wireframe states frame): the
+                        // auto-processing queue is working — say how far
+                        // it is and on what, never just spin (v0.1.14).
+                        ListItem(
+                            headlineContent = { Text("Reading text…") },
+                            supportingContent = {
+                                Text(
+                                    if (processing.active && processing.total > 0) {
+                                        "Processing ${minOf(processing.done + 1, processing.total)} of ${processing.total}" +
+                                            (processing.currentName?.let { " — $it" } ?: "")
+                                    } else {
+                                        "OCR is running on a document. It will appear here when ready."
+                                    },
+                                    modifier = Modifier.testTag("processing_counts")
+                                )
+                            },
+                            modifier = Modifier.testTag("processing_state")
+                        )
+                    }
+                }
+                items(pending, key = { it.id }) { doc ->
+                    ReviewCard(doc, vm, onSign, onEdit)
+                }
+            }
+            // ---- Library ----
+            if (libraryItems.isNotEmpty()) {
+                item {
+                    Text(
+                        "Library",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+                if (listMode) {
+                    items(libraryItems, key = { it.key }) { item ->
+                        val thumbnail by produceState<Bitmap?>(initialValue = null, item.key) {
+                            value = withContext(Dispatchers.IO) {
+                                AppViewModel.loadAnyThumbnail(context, item.uriString, item.isPdf)
+                            }
+                        }
+                        ListItem(
+                            headlineContent = {
+                                Text(
+                                    item.name, fontFamily = FontFamily.Monospace, maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                            },
+                            supportingContent = { Text(item.label) },
+                            leadingContent = {
+                                thumbnail?.let {
+                                    Image(
+                                        it.asImageBitmap(), contentDescription = "Document preview",
+                                        modifier = Modifier.height(56.dp), contentScale = ContentScale.Fit
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .combinedClickable(
+                                    onClick = { openItem(item) },
+                                    onLongClick = { if (!selectionMode) longPressed = item }
+                                )
+                                .background(
+                                    if (selectionMode && selected.contains(item.key)) PaperShade else PaperWhite
+                                )
+                                .testTag("grid_" + item.name)
+                        )
+                    }
+                } else {
+                    // Chunked rows of 2 GridCards inside the LazyColumn.
+                    items(libraryItems.chunked(2), key = { row -> row.first().key }) { row ->
+                        androidx.compose.foundation.layout.Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 10.dp)
+                        ) {
+                            for (item in row) {
+                                Box(Modifier.weight(1f)) {
+                                    GridCard(
+                                        item = item,
+                                        vm = vm,
+                                        selected = selectionMode && selected.contains(item.key),
+                                        onClick = { openItem(item) },
+                                        onLongClick = { if (!selectionMode) longPressed = item }
+                                    )
+                                }
+                            }
+                            if (row.size == 1) {
+                                androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+            // ---- Empty states (wireframe states frame) ----
+            if (libraryItems.isEmpty() && pending.isEmpty()) {
+                item {
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                if (access) {
+                                    // Truly empty state.
+                                    "No documents found on this phone yet."
+                                } else {
+                                    // Permission denied state.
+                                    "Permission needed to list your documents"
+                                }
+                            )
+                        },
+                        supportingContent = {
+                            Text(
+                                if (access) {
+                                    "Scan a document to get started — it will be named and indexed automatically."
+                                } else {
+                                    "The document files on this phone (PDFs, Office documents) are hidden until you grant access or pick a folder. The grid is never silently empty."
+                                }
+                            )
+                        }
+                    )
+                }
+                if (!access) {
+                    item {
+                        androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 16.dp)) {
+                            Button(
+                                onClick = { vm.setOnboardingDone(false) },
+                                modifier = Modifier.testTag("home_grant_button")
+                            ) { Text("Grant access") }
+                            OutlinedButton(
+                                border = SketchBorder,
+                                onClick = { folderLauncher.launch(null) },
+                                modifier = Modifier.padding(start = 8.dp).testTag("home_pick_folder_button")
+                            ) { Text("Choose folder") }
+                        }
+                    }
+                }
             }
         }
-        // Batch state (wireframe screen 11): one tap accepts every
-        // proposal that is at least 95% confident.
-        val highConfidence = pending.filter { it.confidence >= 0.95 }
-        if (highConfidence.isNotEmpty()) {
-            item {
-                Button(
-                    onClick = { vm.acceptAllHighConfidence() },
-                    modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("accept_all")
-                ) { Text("Accept all 95%+ (${highConfidence.size})") }
+    }
+    // Long-press delete (PRD: the grid carries a delete option;
+    // wireframe states frame: delete is always confirmed). An indexed
+    // doc is deleted from the index (+ library copy for accepted);
+    // a pending proposal loses only the copy DocsApp made; an
+    // unprocessed phone file is only removed from the grid — its file
+    // on the phone is never touched.
+    longPressed?.let { item ->
+        val doc = item.doc
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { longPressed = null },
+            title = { Text("Delete document?") },
+            text = {
+                Text(
+                    when {
+                        doc != null && doc.status == DocEntity.STATUS_ACCEPTED ->
+                            "Delete ${item.name} from the library and the index? This cannot be undone."
+                        doc != null ->
+                            "Delete ${item.name}? The copy DocsApp made for processing is removed; the original file on your phone stays."
+                        else ->
+                            "Remove ${item.name} from the grid? The file itself stays on your phone — it just stops being listed."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    longPressed = null
+                    deleteItem(item)
+                }) { Text(if (doc != null) "Delete" else "Remove") }
+            },
+            dismissButton = {
+                TextButton(onClick = { longPressed = null }) { Text("Cancel") }
+            },
+            modifier = Modifier.testTag("grid_delete_dialog")
+        )
+    }
+    if (confirmDeleteSelected) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmDeleteSelected = false },
+            title = { Text("Delete document?") },
+            text = {
+                Text(
+                    "Delete ${selected.size} selected document(s)? Accepted documents are removed from the library and the index; " +
+                        "proposals lose only the copy DocsApp made for processing; unprocessed files just stop being listed."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteSelected = false
+                    val targets = gridItemsList.filter { selected.contains(it.key) }
+                    targets.forEach { deleteItem(it) }
+                    selected.clear()
+                    onExitSelection()
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteSelected = false }) { Text("Cancel") }
             }
-        }
-        if (pending.isEmpty()) {
-            item {
-                ListItem(headlineContent = { Text("Inbox is empty") })
-            }
-        }
-        items(pending, key = { it.id }) { doc ->
-            PendingItem(doc, vm, onSign, onEdit)
-        }
+        )
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+/**
+ * One Needs review proposal card (wireframes v5, frame 2): thumbnail +
+ * proposed name + honest state text (could-not-read / low-confidence),
+ * the category drop-down with its confidence pill, and ONE primary
+ * action — Accept. Everything else (Edit name / Sign / Dismiss) lives
+ * in the card's ⋯ menu. Each test tag appears exactly once per card.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntity) -> Unit) {
+fun ReviewCard(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntity) -> Unit) {
     val thumbnail by produceState<Bitmap?>(initialValue = null, doc.id) {
         value = withContext(Dispatchers.IO) { AppViewModel.loadThumbnail(doc) }
     }
@@ -428,319 +997,174 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, o
     // pipeline barely trusts it. Say so plainly and offer the same way
     // out as the could-not-read state, instead of presenting a junk
     // name as a normal proposal (Den's "Other_Undated_9-59-M-G-M_…").
-    // v0.1.16: not just images — Den's gibberish proposal was a PDF at
-    // 25% and showed no guess state at all.
     val lowConfidence = !unreadable && doc.confidence < 0.40
     var confirmDelete by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        ListItem(
-            headlineContent = {
-                Text(
-                    doc.filename, fontFamily = FontFamily.Monospace,
-                    maxLines = 3,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("pending_name_${doc.id}")
-                )
-            },
-            supportingContent = {
-                when {
-                    unreadable -> {
-                        // Could-not-read state (wireframe screen 11):
-                        // images and PDFs both went through OCR and gave
-                        // nothing — say so and offer Rescan / Name
-                        // manually below. Other files (rare Office types
-                        // without extractable text) are named from the
-                        // file name.
-                        Text(
-                            when {
-                                isImage -> "No text found — photo may be blurry."
-                                isPdf -> "No text found in the first ${com.dzianisv.docsapp.core.Ocr.PDF_PAGE_CAP} pages — it may be handwriting or scanned images."
-                                else -> "Named from the file name — tap Edit name to adjust."
-                            }
-                        )
-                    }
-                    lowConfidence -> {
-                        Text(
-                            "Low confidence — this name is a guess. Check it, or name it yourself.",
-                            modifier = Modifier.testTag("low_confidence_${doc.id}")
-                        )
-                    }
-                    else -> {
-                        Text("Confidence ${(doc.confidence * 100).toInt()}% · ${doc.category}")
-                    }
-                }
-            },
-            leadingContent = {
+    var menuOpen by remember { mutableStateOf(false) }
+    var categoryExpanded by remember(doc.id) { mutableStateOf(false) }
+    OutlinedCard(
+        border = SketchBorder,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
                 thumbnail?.let {
                     Image(
                         it.asImageBitmap(), contentDescription = "Document preview",
-                        modifier = Modifier.height(56.dp), contentScale = ContentScale.Fit
+                        modifier = Modifier.size(56.dp), contentScale = ContentScale.Fit
                     )
                 }
-            },
-            trailingContent = {
-                Column {
-                    IconButton(onClick = { vm.accept(doc) }, modifier = Modifier.testTag("accept_${doc.id}")) {
-                        Icon(Icons.Filled.Check, contentDescription = "Accept")
-                    }
-                    IconButton(onClick = { confirmDelete = true }, modifier = Modifier.testTag("delete_${doc.id}")) {
-                        Icon(Icons.Filled.Delete, contentDescription = "Delete")
-                    }
+                Column(Modifier.padding(start = if (thumbnail != null) 12.dp else 0.dp)) {
+                    Text(
+                        doc.filename, fontFamily = FontFamily.Monospace,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("pending_name_${doc.id}")
+                    )
+                    Text(
+                        listOfNotNull(doc.issuer, doc.amount?.let { "$$it" }).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
-        )
-        if (confirmDelete) {
-            // Delete confirm (wireframe screen 11) — pending docs get
-            // the same confirm as library docs (v0.1.12).
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { confirmDelete = false },
-                title = { Text("Delete document?") },
-                text = {
-                    Text("Delete ${doc.filename}? The copy DocsApp made for processing is removed; the original file on your phone stays.")
-                },
-                confirmButton = {
-                    TextButton(onClick = { confirmDelete = false; vm.deletePending(doc) }) { Text("Delete") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
-                }
-            )
-        }
-        if (unreadable || lowConfidence) {
-            androidx.compose.foundation.layout.Row(Modifier.padding(start = 16.dp)) {
-                TextButton(
-                    onClick = { vm.reprocess(doc) },
-                    modifier = Modifier.testTag("reprocess_${doc.id}")
-                ) { Text("Rescan") }
-                TextButton(
-                    onClick = { vm.nameManually(doc) },
-                    modifier = Modifier.testTag("manual_${doc.id}")
-                ) { Text("Name manually") }
-            }
-        }
-        androidx.compose.foundation.layout.Row {
-            if (isSignable(doc)) {
-                TextButton(
-                    onClick = { onSign(doc) },
-                    modifier = Modifier.padding(start = 16.dp).testTag("sign_${doc.id}")
-                ) { Text("Sign") }
-            }
-            TextButton(
-                onClick = { onEdit(doc) },
-                modifier = Modifier.testTag("edit_name_${doc.id}")
-            ) { Text("Edit name") }
-        }
-        // Category picker = ONE drop-down (v0.1.16, Den: "Poor design.
-        // We have use drop-down box."): the 15-chip grid ate four rows
-        // under every proposal. A single selector row shows the current
-        // category; the menu lists the rest.
-        var categoryExpanded by remember(doc.id) { mutableStateOf(false) }
-        ExposedDropdownMenuBox(
-            expanded = categoryExpanded,
-            onExpandedChange = { categoryExpanded = it },
-            modifier = Modifier.padding(horizontal = 16.dp)
-        ) {
-            OutlinedTextField(
-                value = doc.category,
-                onValueChange = {},
-                readOnly = true,
-                label = { Text("Category") },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
-                modifier = Modifier.menuAnchor().fillMaxWidth()
-                    .testTag("category_dropdown_${doc.id}")
-            )
-            ExposedDropdownMenu(
-                expanded = categoryExpanded,
-                onDismissRequest = { categoryExpanded = false }
-            ) {
-                Categories.ALL.forEach { category ->
-                    DropdownMenuItem(
-                        text = { Text(category) },
-                        onClick = {
-                            vm.setCategory(doc, category)
-                            categoryExpanded = false
+            when {
+                unreadable -> {
+                    // Could-not-read state (wireframe states frame):
+                    // images and PDFs both went through OCR and gave
+                    // nothing — say so and offer Rescan / Name manually
+                    // below. Other files (rare Office types without
+                    // extractable text) are named from the file name.
+                    Text(
+                        when {
+                            isPdf -> "No text found in the first ${com.dzianisv.docsapp.core.Ocr.PDF_PAGE_CAP} pages — it may be handwriting or scanned images."
+                            isImage -> "No text found — photo may be blurry."
+                            else -> "Named from the file name — tap Edit name to adjust."
                         },
-                        modifier = Modifier.testTag("category_option_$category")
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 8.dp)
                     )
+                }
+                lowConfidence -> {
+                    Text(
+                        "Low confidence — this name is a guess. Check it, or name it yourself.",
+                        modifier = Modifier.padding(top = 8.dp).testTag("low_confidence_${doc.id}")
+                    )
+                }
+            }
+            // Category picker = ONE drop-down (v0.1.16): a single
+            // selector row shows the current category; the menu lists
+            // the rest. The confidence pill sits beside it.
+            androidx.compose.foundation.layout.Row(
+                Modifier.padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ExposedDropdownMenuBox(
+                    expanded = categoryExpanded,
+                    onExpandedChange = { categoryExpanded = it },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    OutlinedTextField(
+                        value = doc.category,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Category") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                            .testTag("category_dropdown_${doc.id}")
+                    )
+                    ExposedDropdownMenu(
+                        expanded = categoryExpanded,
+                        onDismissRequest = { categoryExpanded = false }
+                    ) {
+                        Categories.ALL.forEach { category ->
+                            DropdownMenuItem(
+                                text = { Text(category) },
+                                onClick = {
+                                    vm.setCategory(doc, category)
+                                    categoryExpanded = false
+                                },
+                                modifier = Modifier.testTag("category_option_$category")
+                            )
+                        }
+                    }
+                }
+                if (!unreadable) {
+                    Text(
+                        "${(doc.confidence * 100).toInt()}% sure",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+            }
+            if (unreadable || lowConfidence) {
+                androidx.compose.foundation.layout.Row(Modifier.padding(top = 4.dp)) {
+                    TextButton(
+                        onClick = { vm.nameManually(doc) },
+                        modifier = Modifier.testTag("manual_${doc.id}")
+                    ) { Text("Name manually") }
+                    TextButton(
+                        onClick = { vm.reprocess(doc) },
+                        modifier = Modifier.testTag("reprocess_${doc.id}")
+                    ) { Text("Rescan") }
+                }
+            }
+            androidx.compose.foundation.layout.Row(
+                Modifier.padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = { vm.accept(doc) },
+                    modifier = Modifier.weight(1f).testTag("accept_${doc.id}")
+                ) { Text("Accept") }
+                Box {
+                    IconButton(
+                        onClick = { menuOpen = true },
+                        modifier = Modifier.testTag("review_menu_${doc.id}")
+                    ) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Review options")
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Edit name") },
+                            onClick = { menuOpen = false; onEdit(doc) },
+                            modifier = Modifier.testTag("edit_name_${doc.id}")
+                        )
+                        if (isSignable(doc)) {
+                            DropdownMenuItem(
+                                text = { Text("Sign") },
+                                onClick = { menuOpen = false; onSign(doc) },
+                                modifier = Modifier.testTag("sign_${doc.id}")
+                            )
+                        }
+                        androidx.compose.material3.HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Dismiss") },
+                            onClick = { menuOpen = false; confirmDelete = true },
+                            modifier = Modifier.testTag("delete_${doc.id}")
+                        )
+                    }
                 }
             }
         }
     }
-}
-
-@Composable
-fun ExplorerScreen(
-    vm: AppViewModel,
-    onSign: (DocEntity) -> Unit,
-    onViewDoc: (DocEntity) -> Unit,
-    onEdit: (DocEntity) -> Unit
-) {
-    // Search covers the WHOLE index (v0.1.14): until now only ACCEPTED
-    // docs were searched, so a processed document sitting in the Inbox
-    // was invisible to search — the index looked empty until every doc
-    // had been manually accepted.
-    val accepted by vm.indexed.collectAsState()
-    val context = LocalContext.current
-    var query by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf<String?>(null) }
-    var year by remember { mutableStateOf<String?>(null) }
-    var amountSort by remember { mutableStateOf(false) }
-    val years = remember(accepted) {
-        accepted.mapNotNull { it.isoDate?.take(4) }.distinct().sortedDescending()
-    }
-    val searching = query.isNotBlank()
-    val yearFilter = year
-    val filtered = accepted.filter { doc ->
-        (category == null || doc.category == category) &&
-            (yearFilter == null || doc.isoDate?.startsWith(yearFilter) == true) &&
-            (!searching || com.dzianisv.docsapp.core.Snippet.matchesAll(
-                query, doc.filename, doc.ocrText, doc.issuer, doc.category, doc.isoDate, doc.amount
-            ))
-    }.let { list ->
-        if (amountSort) {
-            list.sortedByDescending {
-                it.amount?.replace(Regex("[^0-9.]"), "")?.toDoubleOrNull() ?: -1.0
+    if (confirmDelete) {
+        // Delete confirm (wireframe states frame) — Dismiss drops the
+        // proposal; the original file on the phone stays.
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete document?") },
+            text = {
+                Text("Delete ${doc.filename}? The copy DocsApp made for processing is removed; the original file on your phone stays.")
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; vm.deletePending(doc) }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
             }
-        } else {
-            list
-        }
-    }
-    Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            label = { Text("Search documents") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("search_field")
         )
-        LazyRow(Modifier.padding(horizontal = 16.dp)) {
-            items(Categories.ALL) { cat ->
-                FilterChip(
-                    selected = category == cat,
-                    onClick = { category = if (category == cat) null else cat },
-                    label = { Text(cat) },
-                    colors = sketchChipColors(),
-                    border = sketchChipBorder(),
-                    modifier = Modifier.padding(end = 4.dp)
-                )
-            }
-        }
-        LazyRow(Modifier.padding(horizontal = 16.dp)) {
-            items(years) { y ->
-                FilterChip(
-                    selected = year == y,
-                    onClick = { year = if (year == y) null else y },
-                    label = { Text(y) },
-                    colors = sketchChipColors(),
-                    border = sketchChipBorder(),
-                    modifier = Modifier.padding(end = 4.dp).testTag("year_$y")
-                )
-            }
-            item {
-                FilterChip(
-                    selected = amountSort,
-                    onClick = { amountSort = !amountSort },
-                    label = { Text("Amount") },
-                    colors = sketchChipColors(),
-                    border = sketchChipBorder(),
-                    modifier = Modifier.padding(end = 4.dp).testTag("sort_amount")
-                )
-            }
-        }
-        LazyColumn(Modifier.fillMaxSize()) {
-            if (searching) {
-                item {
-                    // Wireframe screen 10: the count line says what was searched.
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                "${filtered.size} results · searched OCR text + fields of ${accepted.size} docs",
-                                modifier = Modifier.testTag("search_count")
-                            )
-                        }
-                    )
-                }
-            }
-            if (filtered.isEmpty()) {
-                item {
-                    if (searching) {
-                        // No-match state (wireframe screen 10).
-                        ListItem(
-                            headlineContent = { Text("Nothing found for '$query'") },
-                            supportingContent = { Text("Try fewer words, or Rescan.") },
-                            modifier = Modifier.testTag("search_empty")
-                        )
-                        OutlinedButton(
-                            border = SketchBorder,
-                            onClick = { vm.discoverNew() },
-                            modifier = Modifier.padding(horizontal = 16.dp).testTag("search_rescan")
-                        ) { Text("Rescan") }
-                    } else {
-                        ListItem(headlineContent = { Text("No documents yet") })
-                    }
-                }
-            }
-            items(filtered, key = { it.id }) { doc ->
-                val snippet = if (searching) {
-                    com.dzianisv.docsapp.core.Snippet.around(doc.ocrText, query)
-                } else {
-                    null
-                }
-                ListItem(
-                    headlineContent = { Text(doc.filename, fontFamily = FontFamily.Monospace, modifier = Modifier.testTag("explorer_name_${doc.id}")) },
-                    supportingContent = {
-                        Column {
-                            Text(
-                                listOfNotNull(
-                                    if (doc.status == DocEntity.STATUS_PENDING) "In inbox" else null,
-                                    doc.isoDate, doc.issuer, doc.amount?.let { "$$it" }
-                                ).joinToString(" · ")
-                            )
-                            if (snippet != null) {
-                                Text(snippet, modifier = Modifier.testTag("snippet_${doc.id}"))
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .clickable { onViewDoc(doc) }
-                        .testTag("explorer_item_${doc.id}")
-                )
-                androidx.compose.foundation.layout.Row {
-                    TextButton(
-                        onClick = { openDoc(context, doc) },
-                        modifier = Modifier.padding(start = 16.dp)
-                    ) { Text("Open") }
-                    if (isSignable(doc)) {
-                        TextButton(
-                            onClick = { onSign(doc) },
-                            modifier = Modifier.testTag("sign_explorer_${doc.id}")
-                        ) { Text("Sign") }
-                    }
-                    TextButton(
-                        onClick = { onEdit(doc) },
-                        modifier = Modifier.testTag("rename_explorer_${doc.id}")
-                    ) { Text("Rename") }
-                    var confirmDelete by remember { mutableStateOf(false) }
-                    TextButton(
-                        onClick = { confirmDelete = true },
-                        modifier = Modifier.testTag("delete_explorer_${doc.id}")
-                    ) { Text("Delete") }
-                    if (confirmDelete) {
-                        androidx.compose.material3.AlertDialog(
-                            onDismissRequest = { confirmDelete = false },
-                            title = { Text("Delete document?") },
-                            text = { Text("${doc.filename} will be removed from the index and the library copy deleted. This cannot be undone.") },
-                            confirmButton = {
-                                TextButton(onClick = { confirmDelete = false; vm.deleteAccepted(doc) }) { Text("Delete") }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
-                            }
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1078,395 +1502,17 @@ fun OnboardingScreen(vm: AppViewModel) {
     }
 }
 
-// ---------------- Home grid ----------------
-
-/**
- * THE home screen: a grid of the documents already on the phone
- * (MediaStore + picked folder), merged with the inbox and the library.
- * Rescans on entry and on every resume — new files appear with no
- * import step. Tapping a "New" card sends it to the rename flow.
- */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-fun HomeScreen(vm: AppViewModel, goInbox: () -> Unit, onViewDoc: (DocEntity) -> Unit) {
-    val gridItemsList by vm.gridItems.collectAsState()
-    val folder by vm.folderUri.collectAsState()
-    val context = LocalContext.current
-    var resumeTick by remember { mutableStateOf(0) }
-
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                resumeTick++
-                vm.rescan()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    LaunchedEffect(Unit) { vm.rescan() }
-
-    val scanLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
-            val pageUris = scanResult?.pages?.map { it.imageUri } ?: emptyList()
-            val pdfUri = scanResult?.pdf?.uri
-            if (pageUris.isNotEmpty()) {
-                // Wireframe screen 8: pages go to the review screen first.
-                vm.beginScanReview(pageUris)
-            } else if (pdfUri != null) {
-                vm.ingestUris(listOf(pdfUri), DocEntity.SOURCE_SCAN)
-                goInbox()
-            }
-        }
-    }
-    val pickLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            vm.ingestUris(uris)
-            goInbox()
-        }
-    }
-    val folderLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        if (uri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                )
-            } catch (e: Exception) { /* folder still usable this session */ }
-            vm.saveFolder(uri.toString())
-            vm.rescan()
-        }
-    }
-
-    val access = remember(resumeTick, folder) { hasAnyAccess(context, folder) }
-    val busy by vm.busy.collectAsState()
-    val processing by vm.processing.collectAsState()
-    val proxyKeyDead by vm.proxyKeyDead.collectAsState()
-    var sortMode by remember { mutableStateOf(0) } // 0 = Date, 1 = Name, 2 = Amount
-    var listMode by remember { mutableStateOf(false) }
-    val sortedItems = remember(gridItemsList, sortMode) {
-        when (sortMode) {
-            1 -> gridItemsList.sortedBy { it.name.lowercase() }
-            2 -> gridItemsList.sortedByDescending {
-                it.doc?.amount?.replace("$", "")?.replace(",", "")?.toDoubleOrNull() ?: -1.0
-            }
-            else -> gridItemsList
-        }
-    }
-    // Search on the grid itself (wireframe screen 2, v0.1.12): before,
-    // the Home grid had no search at all — search lived only in the
-    // Explorer tab, so the first screen Den sees could not be searched.
-    // Matches the file name for every item, plus OCR text and fields
-    // for items already in the index.
-    var homeQuery by remember { mutableStateOf("") }
-    val searching = homeQuery.isNotBlank()
-    val displayItems = remember(sortedItems, homeQuery) {
-        if (!searching) {
-            sortedItems
-        } else {
-            val q = homeQuery.trim()
-            sortedItems.filter { item ->
-                item.name.contains(q, ignoreCase = true) ||
-                    item.doc?.let { doc ->
-                        com.dzianisv.docsapp.core.Snippet.matchesAll(
-                            q, doc.filename, doc.ocrText, doc.issuer,
-                            doc.category, doc.isoDate, doc.amount
-                        )
-                    } == true
-            }
-        }
-    }
-    // Long-press delete (PRD: the grid carries a delete option).
-    var longPressed by remember { mutableStateOf<GridItem?>(null) }
-    fun openItem(item: GridItem) {
-        val doc = item.doc
-        when {
-            doc != null && doc.status == DocEntity.STATUS_ACCEPTED -> onViewDoc(doc)
-            doc != null -> goInbox()
-            item.found != null -> {
-                vm.ingestFound(item.found)
-                goInbox()
-            }
-        }
-    }
-
-    Column(Modifier.fillMaxSize()) {
-        if (proxyKeyDead) {
-            // AI revocation state (v0.1.16, app-builder §13): the
-            // proxy's server-side key is dead. Naming keeps working
-            // on-device; this prompt is non-blocking and links to the
-            // store listing, because the fix arrives as an app update
-            // (or a server-side key rotation, which clears this state
-            // on the next successful refinement).
-            Column(
-                Modifier
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .testTag("ai_update_prompt")
-            ) {
-                ListItem(
-                    headlineContent = { Text("AI naming is unavailable") },
-                    supportingContent = {
-                        Text("Documents are still named on this phone. Update DocsApp to restore AI naming.")
-                    }
-                )
-                Button(
-                    onClick = {
-                        try {
-                            context.startActivity(
-                                Intent(
-                                    Intent.ACTION_VIEW,
-                                    Uri.parse(com.dzianisv.docsapp.core.AiProxy.PLAY_URL)
-                                )
-                            )
-                        } catch (e: Exception) { /* no browser — prompt stays visible */ }
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("ai_update_button")
-                ) { Text("Update DocsApp") }
-            }
-        }
-        androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Button(
-                onClick = {
-                    val options = GmsDocumentScannerOptions.Builder()
-                        .setGalleryImportAllowed(true)
-                        .setPageLimit(20)
-                        .setResultFormats(
-                            GmsDocumentScannerOptions.RESULT_FORMAT_PDF,
-                            GmsDocumentScannerOptions.RESULT_FORMAT_JPEG
-                        )
-                        .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
-                        .build()
-                    val activity = context as Activity
-                    GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
-                        .addOnSuccessListener { intentSender ->
-                            scanLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-                        }
-                },
-                modifier = Modifier.testTag("home_scan_button")
-            ) {
-                Icon(Icons.Filled.PhotoCamera, contentDescription = null)
-                Text("Scan")
-            }
-            OutlinedButton(
-                border = SketchBorder,
-                onClick = { pickLauncher.launch(IMPORT_MIMES) },
-                modifier = Modifier.padding(start = 8.dp).testTag("home_import_button")
-            ) { Text("Import") }
-            OutlinedButton(
-                border = SketchBorder,
-                onClick = { vm.rescan(manual = true) },
-                modifier = Modifier.padding(start = 8.dp).testTag("home_rescan_button")
-            ) { Text("Rescan") }
-        }
-        // Wireframe screen 2: the search bar sits on the grid itself.
-        OutlinedTextField(
-            value = homeQuery,
-            onValueChange = { homeQuery = it },
-            label = { Text("Search in docs — text, issuer, amount") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                .testTag("home_search_field")
-        )
-        // Wireframe screen 2: count line, sort control, grid/list toggle.
-        androidx.compose.foundation.layout.Row(
-            Modifier.padding(horizontal = 16.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-        ) {
-            if (searching) {
-                Text(
-                    "${displayItems.size} results for '$homeQuery'",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.testTag("home_search_count")
-                )
-            } else {
-                Text(
-                    "${sortedItems.size} docs · auto-scanned",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.testTag("home_count")
-                )
-            }
-            androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-            IconButton(onClick = { listMode = false }, modifier = Modifier.testTag("home_view_grid")) {
-                Icon(Icons.Filled.GridView, contentDescription = "Grid view")
-            }
-            IconButton(onClick = { listMode = true }, modifier = Modifier.testTag("home_view_list")) {
-                Icon(Icons.Filled.ViewList, contentDescription = "List view")
-            }
-        }
-        LazyRow(Modifier.padding(horizontal = 16.dp)) {
-            item {
-                Text("Sort:", modifier = Modifier.padding(end = 8.dp, top = 10.dp))
-            }
-            items(listOf("Date", "Name", "Amount")) { label ->
-                val mode = listOf("Date", "Name", "Amount").indexOf(label)
-                FilterChip(
-                    selected = sortMode == mode,
-                    onClick = { sortMode = mode },
-                    label = { Text(label) },
-                    colors = sketchChipColors(),
-                    border = sketchChipBorder(),
-                    modifier = Modifier.padding(end = 4.dp).testTag("sort_" + label.lowercase())
-                )
-            }
-        }
-        if (busy) {
-            // Processing state (wireframe screen 11): the auto-processing
-            // queue is working through the phone's documents — say how
-            // far it is and on what, never just spin (v0.1.14).
-            ListItem(
-                headlineContent = { Text("Reading text…") },
-                supportingContent = {
-                    Text(
-                        if (processing.active && processing.total > 0) {
-                            "Processing ${minOf(processing.done + 1, processing.total)} of ${processing.total}" +
-                                (processing.currentName?.let { " — $it" } ?: "")
-                        } else {
-                            "OCR is running on a document. It will appear here when ready."
-                        },
-                        modifier = Modifier.testTag("processing_counts")
-                    )
-                },
-                modifier = Modifier.testTag("processing_state")
-            )
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-        }
-        if (searching && displayItems.isEmpty()) {
-            // Home search no-match state (wireframe screens 2 + 10).
-            ListItem(
-                headlineContent = { Text("Nothing found for '$homeQuery'") },
-                supportingContent = { Text("Try fewer words, or Rescan.") },
-                modifier = Modifier.testTag("home_search_empty")
-            )
-        }
-        if (gridItemsList.isEmpty()) {
-            ListItem(
-                headlineContent = {
-                    Text(
-                        if (access) {
-                            // Truly empty state (wireframe screen 11).
-                            "No documents found on this phone yet."
-                        } else {
-                            // Permission denied state (wireframe screen 11).
-                            "Permission needed to list your documents"
-                        }
-                    )
-                },
-                supportingContent = {
-                    Text(
-                        if (access) {
-                            "Scan a document to get started — it will be named and indexed automatically."
-                        } else {
-                            "The document files on this phone (PDFs, Office documents) are hidden until you grant access or pick a folder. The grid is never silently empty."
-                        }
-                    )
-                }
-            )
-            if (!access) {
-                androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 16.dp)) {
-                    Button(
-                        onClick = { vm.setOnboardingDone(false) },
-                        modifier = Modifier.testTag("home_grant_button")
-                    ) { Text("Grant access") }
-                    OutlinedButton(
-                        border = SketchBorder,
-                        onClick = { folderLauncher.launch(null) },
-                        modifier = Modifier.padding(start = 8.dp).testTag("home_pick_folder_button")
-                    ) { Text("Choose folder") }
-                }
-            }
-        }
-        if (listMode) {
-            LazyColumn(Modifier.fillMaxSize().testTag("home_list")) {
-                items(displayItems, key = { it.key }) { item ->
-                    val thumbnail by produceState<Bitmap?>(initialValue = null, item.key) {
-                        value = withContext(Dispatchers.IO) {
-                            AppViewModel.loadAnyThumbnail(context, item.uriString, item.isPdf)
-                        }
-                    }
-                    ListItem(
-                        headlineContent = { Text(item.name, fontFamily = FontFamily.Monospace, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-                        supportingContent = { Text(item.label) },
-                        leadingContent = {
-                            thumbnail?.let {
-                                Image(
-                                    it.asImageBitmap(), contentDescription = "Document preview",
-                                    modifier = Modifier.height(56.dp), contentScale = ContentScale.Fit
-                                )
-                            }
-                        },
-                        modifier = Modifier
-                            .combinedClickable(
-                                onClick = { openItem(item) },
-                                onLongClick = { longPressed = item }
-                            )
-                            .testTag("grid_" + item.name)
-                    )
-                }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.fillMaxSize().testTag("home_grid")
-            ) {
-                gridItems(displayItems, key = { it.key }) { item ->
-                    GridCard(item, vm, onClick = { openItem(item) }, onLongClick = { longPressed = item })
-                }
-            }
-        }
-        // Long-press delete (PRD: grid/list with a delete option;
-        // wireframe screen 11: delete is always confirmed). An indexed
-        // doc is deleted from the index (+ library copy for accepted);
-        // an unprocessed phone file is only removed from the grid —
-        // its file on the phone is never touched.
-        longPressed?.let { item ->
-            val doc = item.doc
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { longPressed = null },
-                title = { Text("Delete document?") },
-                text = {
-                    Text(
-                        when {
-                            doc != null && doc.status == DocEntity.STATUS_ACCEPTED ->
-                                "Delete ${item.name} from the library and the index? This cannot be undone."
-                            doc != null ->
-                                "Delete ${item.name}? The copy DocsApp made for processing is removed; the original file on your phone stays."
-                            else ->
-                                "Remove ${item.name} from the grid? The file itself stays on your phone — it just stops being listed."
-                        }
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        longPressed = null
-                        when {
-                            doc != null && doc.status == DocEntity.STATUS_ACCEPTED ->
-                                vm.deleteAccepted(doc)
-                            doc != null -> vm.deletePending(doc)
-                            item.found != null -> vm.hideFound(item.found)
-                        }
-                    }) { Text(if (doc != null) "Delete" else "Remove") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { longPressed = null }) { Text("Cancel") }
-                },
-                modifier = Modifier.testTag("grid_delete_dialog")
-            )
-        }
-    }
-}
+// ---------------- Library grid card ----------------
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun GridCard(item: GridItem, vm: AppViewModel, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun GridCard(
+    item: GridItem,
+    vm: AppViewModel,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
     val context = LocalContext.current
     val thumbnail by produceState<Bitmap?>(initialValue = null, item.key) {
         value = withContext(Dispatchers.IO) {
@@ -1474,38 +1520,54 @@ private fun GridCard(item: GridItem, vm: AppViewModel, onClick: () -> Unit, onLo
         }
     }
     OutlinedCard(
-        border = SketchBorder,
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = if (selected) PaperShade else PaperWhite
+        ),
+        border = if (selected) {
+            androidx.compose.foundation.BorderStroke(3.dp, Ink)
+        } else {
+            SketchBorder
+        },
         modifier = Modifier.padding(6.dp)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .testTag("grid_" + item.name)
     ) {
-        Column(Modifier.padding(8.dp)) {
-            val thumb = thumbnail
-            if (thumb != null) {
-                // Letterboxed on white (v0.1.12): the page is shown
-                // whole, like a sheet of paper in its frame. Crop filled
-                // the frame with the page's middle band — for a normal
-                // document page (text at the top) the card photographed
-                // as a blank white box in the v0.1.11 smoke screenshots.
-                Image(
-                    thumb.asImageBitmap(), contentDescription = "Document preview",
-                    modifier = Modifier.fillMaxWidth().height(110.dp).background(PaperWhite),
-                    contentScale = ContentScale.Fit
+        Box {
+            Column(Modifier.padding(8.dp)) {
+                val thumb = thumbnail
+                if (thumb != null) {
+                    // Letterboxed on white (v0.1.12): the page is shown
+                    // whole, like a sheet of paper in its frame. Crop filled
+                    // the frame with the page's middle band — for a normal
+                    // document page (text at the top) the card photographed
+                    // as a blank white box in the v0.1.11 smoke screenshots.
+                    Image(
+                        thumb.asImageBitmap(), contentDescription = "Document preview",
+                        modifier = Modifier.fillMaxWidth().height(110.dp).background(PaperWhite),
+                        contentScale = ContentScale.Fit
+                    )
+                } else {
+                    Icon(
+                        Icons.Filled.ReceiptLong, contentDescription = null,
+                        modifier = Modifier.height(48.dp)
+                    )
+                }
+                Text(
+                    item.name,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 8.dp)
                 )
-            } else {
-                Icon(
-                    Icons.Filled.ReceiptLong, contentDescription = null,
-                    modifier = Modifier.height(48.dp)
+                Text(item.label, style = MaterialTheme.typography.labelMedium)
+            }
+            if (selected) {
+                Text(
+                    "✓",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
                 )
             }
-            Text(
-                item.name,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 2,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-            Text(item.label, style = MaterialTheme.typography.labelMedium)
         }
     }
 }
@@ -1715,8 +1777,14 @@ fun SignScreen(
     }
 }
 
-// ---------------- Scan review (wireframe screen 8) ----------------
+// ---------------- Scanner ----------------
 
+/**
+ * Opens the ML Kit scanner app (used by the raised center Scan button
+ * in DocsAppApp, so it works from any tab). The scanner is its own
+ * full-screen experience — DocsApp puts nothing between the tap and
+ * the camera (wireframes v5, frame 3).
+ */
 private fun startScanner(context: android.content.Context, launch: (IntentSenderRequest) -> Unit) {
     val options = GmsDocumentScannerOptions.Builder()
         .setGalleryImportAllowed(true)
@@ -1730,162 +1798,6 @@ private fun startScanner(context: android.content.Context, launch: (IntentSender
     val activity = context as Activity
     GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
         .addOnSuccessListener { intentSender -> launch(IntentSenderRequest.Builder(intentSender).build()) }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ScanReviewScreen(vm: AppViewModel, onDone: () -> Unit) {
-    val scanPages by vm.scanPages.collectAsState()
-    val context = LocalContext.current
-    var selectedId by remember { mutableStateOf<String?>(null) }
-    val pages = scanPages ?: emptyList()
-    val selected = pages.firstOrNull { it.id == selectedId } ?: pages.firstOrNull()
-    val selectedIndex = if (selected != null) pages.indexOf(selected) else -1
-
-    val retakeLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && selected != null) {
-            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
-            val uris = scanResult?.pages?.map { it.imageUri } ?: emptyList()
-            if (uris.isNotEmpty()) vm.replaceScanPage(selected.id, uris)
-        }
-    }
-    val addLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
-            val uris = scanResult?.pages?.map { it.imageUri } ?: emptyList()
-            if (uris.isNotEmpty()) vm.appendScanPages(uris)
-        }
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(colors = sketchTopAppBarColors(), 
-                title = { Text("Review scan") },
-                navigationIcon = {
-                    TextButton(onClick = { vm.cancelScanReview() }) { Text("Back") }
-                },
-                actions = { Text("${pages.size} pages", Modifier.padding(end = 16.dp)) }
-            )
-        }
-    ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).padding(16.dp)
-                .verticalScroll(rememberScrollState())
-        ) {
-            if (selected == null) {
-                Text("No pages in this scan.")
-                return@Column
-            }
-            val preview by produceState<Bitmap?>(initialValue = null, selected.id, selected.filter, selected.filePath) {
-                value = vm.scanPagePreview(selected)
-            }
-            val bmp = preview
-            if (bmp != null) {
-                Image(
-                    bmp.asImageBitmap(), contentDescription = "Scanned page",
-                    modifier = Modifier.fillMaxWidth().height(340.dp).testTag("review_preview"),
-                    contentScale = ContentScale.Fit
-                )
-            } else {
-                Text("Loading page…")
-            }
-            Text(
-                "Page ${selectedIndex + 1} of ${pages.size} · auto-cropped by ML Kit",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(vertical = 8.dp).testTag("review_page_label")
-            )
-            LazyRow {
-                items(pages, key = { it.id }) { page ->
-                    val thumb by produceState<Bitmap?>(initialValue = null, page.id, page.filter, page.filePath) {
-                        value = vm.scanPagePreview(page, maxDim = 300)
-                    }
-                    OutlinedCard(
-                        onClick = { selectedId = page.id },
-                        border = SketchBorder,
-                        modifier = Modifier.padding(end = 8.dp).testTag("review_thumb_${pages.indexOf(page)}")
-                    ) {
-                        Column(Modifier.padding(6.dp)) {
-                            thumb?.let {
-                                Image(
-                                    it.asImageBitmap(), contentDescription = "Page ${pages.indexOf(page) + 1}",
-                                    modifier = Modifier.width(52.dp).height(64.dp),
-                                    contentScale = ContentScale.Crop
-                                )
-                            }
-                            Text(
-                                "${pages.indexOf(page) + 1}",
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-                    }
-                }
-            }
-            Text(
-                "FILTER (THIS PAGE)",
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
-            )
-            LazyRow {
-                items(PageFilter.values().toList()) { filter ->
-                    FilterChip(
-                        selected = selected.filter == filter,
-                        onClick = { vm.setScanPageFilter(selected.id, filter) },
-                        colors = sketchChipColors(),
-                        border = sketchChipBorder(),
-                        label = {
-                            Text(
-                                when (filter) {
-                                    PageFilter.ORIGINAL -> "Original"
-                                    PageFilter.GRAYSCALE -> "Grayscale"
-                                    PageFilter.BW -> "B&W"
-                                }
-                            )
-                        },
-                        modifier = Modifier.padding(end = 4.dp)
-                            .testTag("filter_" + filter.name.lowercase())
-                    )
-                }
-            }
-            androidx.compose.foundation.layout.Row(Modifier.padding(top = 8.dp)) {
-                OutlinedButton(
-                    border = SketchBorder,
-                    onClick = { startScanner(context) { req -> retakeLauncher.launch(req) } },
-                    modifier = Modifier.testTag("review_retake")
-                ) { Text("Retake") }
-                OutlinedButton(
-                    border = SketchBorder,
-                    onClick = { startScanner(context) { req -> addLauncher.launch(req) } },
-                    modifier = Modifier.padding(start = 8.dp).testTag("review_add")
-                ) { Text("Add page") }
-                OutlinedButton(
-                    border = SketchBorder,
-                    onClick = { vm.deleteScanPage(selected.id) },
-                    modifier = Modifier.padding(start = 8.dp).testTag("review_delete")
-                ) { Text("Delete page") }
-            }
-            androidx.compose.foundation.layout.Row(Modifier.padding(top = 4.dp)) {
-                TextButton(
-                    onClick = { vm.moveScanPage(selected.id, -1) },
-                    modifier = Modifier.testTag("review_move_left")
-                ) { Text("Move left") }
-                TextButton(
-                    onClick = { vm.moveScanPage(selected.id, 1) },
-                    modifier = Modifier.testTag("review_move_right")
-                ) { Text("Move right") }
-            }
-            Button(
-                onClick = {
-                    vm.finishScanReview()
-                    onDone()
-                },
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("review_done")
-            ) { Text("Done — name it") }
-        }
-    }
 }
 
 // ---------------- Edit name (wireframe screen 9) ----------------
@@ -2065,18 +1977,69 @@ fun DocViewScreen(
     var pageCount by remember(doc.id) { mutableStateOf(1) }
     var pageIndex by remember(doc.id) { mutableStateOf(0) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    // Filter state (wireframes v5, frame 5): the per-document
+    // Original/Grayscale/B&W choice lives here now. Applying a filter
+    // re-renders the stored file from its kept original; filterVersion
+    // bumps so the preview reloads.
+    val filterScope = rememberCoroutineScope()
+    var filterVersion by remember(doc.id) { mutableStateOf(0) }
+    var currentFilter by remember(doc.id) { mutableStateOf(vm.docFilter(doc)) }
     LaunchedEffect(doc.id) { pageCount = vm.pageCount(doc).coerceAtLeast(1) }
-    val pageBitmap by produceState<Bitmap?>(initialValue = null, doc.id, pageIndex) {
+    val pageBitmap by produceState<Bitmap?>(initialValue = null, doc.id, pageIndex, filterVersion) {
         value = vm.loadPageAt(doc, pageIndex)
             ?: withContext(Dispatchers.IO) {
                 AppViewModel.loadAnyThumbnail(context, doc.uriString, doc.filename.endsWith(".pdf", true))
             }
     }
+    val isImage = doc.filename.substringAfterLast('.', "").lowercase() in
+        setOf("jpg", "jpeg", "png", "webp")
+    val isPdf = doc.filename.endsWith(".pdf", true)
+    val isLocalPath = !doc.uriString.startsWith("content://")
     Scaffold(
         topBar = {
-            TopAppBar(colors = sketchTopAppBarColors(), 
+            TopAppBar(colors = sketchTopAppBarColors(),
                 title = { Text(doc.filename, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } }
+                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                actions = {
+                    IconButton(
+                        onClick = { menuOpen = true },
+                        modifier = Modifier.testTag("view_menu")
+                    ) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Document menu")
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Share") },
+                            onClick = { menuOpen = false; shareDoc(context, doc) },
+                            modifier = Modifier.testTag("view_share")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Open in…") },
+                            onClick = { menuOpen = false; openDoc(context, doc) },
+                            modifier = Modifier.testTag("view_open")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Rename") },
+                            onClick = { menuOpen = false; onEdit() },
+                            modifier = Modifier.testTag("view_rename")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("View text") },
+                            onClick = { menuOpen = false; onShowText() },
+                            modifier = Modifier.testTag("view_text")
+                        )
+                        androidx.compose.material3.HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Delete") },
+                            onClick = { menuOpen = false; confirmDelete = true },
+                            modifier = Modifier.testTag("view_delete")
+                        )
+                    }
+                }
             )
         }
     ) { padding ->
@@ -2102,7 +2065,7 @@ fun DocViewScreen(
                 )
                 LazyRow(Modifier.padding(top = 4.dp)) {
                     items(pageCount) { index ->
-                        val thumb by produceState<Bitmap?>(initialValue = null, doc.id, index) {
+                        val thumb by produceState<Bitmap?>(initialValue = null, doc.id, index, filterVersion) {
                             value = vm.loadPageAt(doc, index)
                         }
                         OutlinedCard(
@@ -2117,6 +2080,40 @@ fun DocViewScreen(
                                     contentScale = ContentScale.Crop
                                 )
                             } ?: Text("${index + 1}", Modifier.padding(12.dp))
+                        }
+                    }
+                }
+            }
+            // ONE segmented filter control under the preview
+            // (wireframes v5, frame 5) — images and PDFs stored as
+            // plain local files only; a content:// doc has no file
+            // DocsApp may rewrite.
+            if ((isImage || isPdf) && isLocalPath) {
+                androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                    val filterOptions = listOf(
+                        PageFilter.ORIGINAL to "Original",
+                        PageFilter.GRAYSCALE to "Grayscale",
+                        PageFilter.BW to "B&W"
+                    )
+                    val filterTags = listOf("filter_original", "filter_grayscale", "filter_bw")
+                    filterOptions.forEachIndexed { index, (filter, label) ->
+                        val modifier = Modifier.weight(1f)
+                            .padding(start = if (index == 0) 0.dp else 8.dp)
+                            .testTag(filterTags[index])
+                        if (currentFilter == filter) {
+                            Button(onClick = {}, modifier = modifier) { Text(label) }
+                        } else {
+                            OutlinedButton(
+                                border = SketchBorder,
+                                onClick = {
+                                    currentFilter = filter
+                                    filterScope.launch {
+                                        vm.applyDocFilter(doc, filter)
+                                        filterVersion++
+                                    }
+                                },
+                                modifier = modifier
+                            ) { Text(label) }
                         }
                     }
                 }
@@ -2138,32 +2135,14 @@ fun DocViewScreen(
                     )
                 }
             )
-            androidx.compose.foundation.layout.Row {
-                if (isSignable(doc)) {
-                    Button(onClick = onSign, modifier = Modifier.testTag("view_sign")) { Text("Sign") }
-                }
-                OutlinedButton(
-                    border = SketchBorder,
-                    onClick = { shareDoc(context, doc) },
-                    modifier = Modifier.padding(start = 8.dp).testTag("view_share")
-                ) { Text("Share") }
-                OutlinedButton(
-                    border = SketchBorder,
-                    onClick = { openDoc(context, doc) },
-                    modifier = Modifier.padding(start = 8.dp).testTag("view_open")
-                ) { Text("Open") }
-            }
-            androidx.compose.foundation.layout.Row(Modifier.padding(top = 8.dp)) {
-                OutlinedButton(border = SketchBorder, onClick = onEdit, modifier = Modifier.testTag("view_rename")) { Text("Rename") }
-                OutlinedButton(
-                    border = SketchBorder,
-                    onClick = onShowText,
-                    modifier = Modifier.padding(start = 8.dp).testTag("view_text")
-                ) { Text("View text") }
-                TextButton(
-                    onClick = { confirmDelete = true },
-                    modifier = Modifier.testTag("view_delete")
-                ) { Text("Delete") }
+            if (isSignable(doc)) {
+                // ONE primary button (wireframes v5, frame 5); Share /
+                // Open in… / Rename / View text / Delete live in the
+                // top-bar ⋯ menu above.
+                Button(
+                    onClick = onSign,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("view_sign")
+                ) { Text("Sign document") }
             }
             if (confirmDelete) {
                 androidx.compose.material3.AlertDialog(
