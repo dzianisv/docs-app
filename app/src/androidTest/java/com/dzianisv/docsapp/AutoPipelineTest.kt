@@ -52,9 +52,10 @@ import java.util.zip.ZipOutputStream
  *      never extracted at all).
  *
  * Expected, with zero per-doc taps: the background queue processes all
- * three, the Inbox holds their classification proposals, and Explorer
- * search for "ZephyrClause" returns the PDF with a snippet — while it
- * is still sitting in the Inbox, unaccepted.
+ * three, Needs review on Documents holds their classification
+ * proposals, and Documents search for "ZephyrClause" returns the PDF
+ * with a snippet — while it is still sitting in Needs review,
+ * unaccepted.
  */
 class AutoPipelineTest {
 
@@ -95,11 +96,11 @@ class AutoPipelineTest {
         ActivityScenario.launch<MainActivity>(share).use {
             dismissOnboardingIfShown()
             composeRule.waitUntil(timeoutMillis = 30_000) {
-                textExists("Inbox")
+                textExists("Documents")
             }
 
-            // ---- Inbox: all three proposals, produced automatically ----
-            composeRule.onNodeWithText("Inbox").performClick()
+            // ---- Needs review on Documents: all three proposals ----
+            composeRule.onNodeWithTag("tab_documents").performClick()
             // The proposals sit in a LazyColumn: only the composed
             // window exists in the semantics tree, and compose
             // touch-injection swipes did not move this list in run
@@ -138,12 +139,11 @@ class AutoPipelineTest {
             }
             if (foundNames.size < wanted.size) {
                 composeRule.onRoot().printToLog("PIPELINE")
-                throw AssertionError("auto-processing proposals missing in Inbox: ${wanted - foundNames}")
+                throw AssertionError("auto-processing proposals missing in Needs review: ${wanted - foundNames}")
             }
-            screenshot(context, "40-pipeline-inbox")
+            screenshot(context, "40-pipeline-review")
 
-            // ---- Home grid: the documents, processed, no "New" pile ----
-            composeRule.onNodeWithText("Home").performClick()
+            // ---- Documents library: the documents, processed ----
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 val found = textExists("Contract_")
                 if (!found) scrollDown()
@@ -151,9 +151,9 @@ class AutoPipelineTest {
             }
             screenshot(context, "41-pipeline-grid")
 
-            // ---- Explorer: the inside-PDF word finds the PDF, with a
-            // snippet, while the doc is still an unaccepted proposal ----
-            composeRule.onNodeWithText("Explorer").performClick()
+            // ---- Documents search: the inside-PDF word finds the PDF,
+            // with a snippet, while the doc is still an unaccepted
+            // proposal (search lives on Documents — no tab switch) ----
             composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("search_field") }
             composeRule.onNodeWithTag("search_field").performClick()
             composeRule.onNodeWithTag("search_field").performTextInput("ZephyrClause")
@@ -199,14 +199,14 @@ class AutoPipelineTest {
     private fun dismissOnboardingIfShown() {
         try {
             composeRule.waitUntil(timeoutMillis = 8_000) {
-                tagExists("onboarding_skip") || textExists("Inbox")
+                tagExists("onboarding_skip") || textExists("Documents")
             }
         } catch (e: Throwable) {
             return
         }
         if (tagExists("onboarding_skip")) {
             composeRule.onNodeWithTag("onboarding_skip").performClick()
-            composeRule.waitUntil(timeoutMillis = 15_000) { textExists("Inbox") }
+            composeRule.waitUntil(timeoutMillis = 15_000) { textExists("Documents") }
         }
     }
 
