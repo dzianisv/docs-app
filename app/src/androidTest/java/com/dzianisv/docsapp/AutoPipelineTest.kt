@@ -77,27 +77,23 @@ class AutoPipelineTest {
         seedInvoiceDocx(context)
         val receiptUri = seedReceiptPng(context)
 
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        // The app is launched WITH the share intent for the scanned
+        // receipt: onCreate handles it (the real share-in path) and
+        // there is exactly ONE activity instance. Two earlier versions
+        // delivered the share to a second instance (NEW_TASK destroyed
+        // the scenario activity, run 52668982477; an in-task second
+        // instance left two Room instances in one process whose flows
+        // never invalidated each other, so Explorer missed rows the
+        // other instance had inserted, run 52670383788). Real users
+        // never run two instances — the test must not either.
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, receiptUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            setClassName(context.packageName, "com.dzianisv.docsapp.ui.MainActivity")
+        }
+        ActivityScenario.launch<MainActivity>(share).use {
             dismissOnboardingIfShown()
-            composeRule.waitUntil(timeoutMillis = 30_000) {
-                textExists("Inbox")
-            }
-
-            // Share the scanned receipt in (its entry path), then never
-            // touch a document again — everything else is the queue.
-            // Delivered FROM the running activity, in the same task:
-            // the first version used the application context +
-            // NEW_TASK, which destroyed the scenario activity and its
-            // compose hierarchy (run 52668982477) — a harness defect,
-            // while the pipeline itself processed the whole corpus in
-            // the background (see that run's SmokeTest logcat).
-            val share = Intent(Intent.ACTION_SEND).apply {
-                type = "image/png"
-                putExtra(Intent.EXTRA_STREAM, receiptUri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                setClassName(context.packageName, "com.dzianisv.docsapp.ui.MainActivity")
-            }
-            scenario.onActivity { activity -> activity.startActivity(share) }
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 textExists("Inbox")
             }
