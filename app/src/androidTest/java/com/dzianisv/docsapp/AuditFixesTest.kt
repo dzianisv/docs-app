@@ -197,7 +197,10 @@ class AuditFixesTest {
                 throw e
             }
             composeRule.onNodeWithTag("low_confidence_$lowId", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-            composeRule.onNodeWithTag("manual_$lowId", useUnmergedTree = true).assertIsDisplayed()
+            // v0.1.16: the category drop-down changed the item's height,
+            // so the manual row can rest just below the fold after the
+            // scroll-to above — scroll to it explicitly before asserting.
+            composeRule.onNodeWithTag("manual_$lowId", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
             screenshot(context, "21-low-confidence")
 
             composeRule.waitUntil(timeoutMillis = 15_000) {

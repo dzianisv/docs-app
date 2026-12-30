@@ -131,7 +131,17 @@ class ProxyRefineTest {
         val stub = StubProxy()
         try {
             // ---------- Phase 1: healthy stub refines via the proxy ----------
-            val receiptA = seedReceiptPng(context, "ProxyReceiptA.png")
+            // NOTE: both receipts are drawn DIFFERENTLY from
+            // AutoPipelineTest's ReceiptScan.png and from each other —
+            // identical bytes mean an identical SHA, and the pipeline
+            // (correctly) drops the second copy as a duplicate before
+            // any proposal is created (run 52684610001: the stub was
+            // hit, the refinement succeeded, and the doc was then
+            // dropped as a duplicate of AutoPipelineTest's receipt).
+            val receiptA = seedReceiptPng(
+                context, "ProxyReceiptA.png",
+                listOf("STUB MART", "RECEIPT", "SOUP 5.25", "TOTAL \$5.25", "THANK YOU")
+            )
             launchWithShare(context, receiptA, stub.baseUrl).use {
                 dismissOnboardingIfShown()
                 composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Inbox") }
@@ -156,7 +166,10 @@ class ProxyRefineTest {
 
             // ---------- Phase 2: key revoked server-side ----------
             stub.keyDead = true
-            val receiptB = seedReceiptPng(context, "ProxyReceiptB.png")
+            val receiptB = seedReceiptPng(
+                context, "ProxyReceiptB.png",
+                listOf("CORNER STORE", "RECEIPT", "MILK 9.99", "BREAD 1.25", "TOTAL \$11.24", "OPEN LATE")
+            )
             launchWithShare(context, receiptB, stub.baseUrl).use {
                 dismissOnboardingIfShown()
                 composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Home") }
@@ -164,6 +177,7 @@ class ProxyRefineTest {
                 // named from the OCR text, not by the dead proxy)…
                 val fallback = awaitPendingDoc(context) {
                     it.ocrText.contains("CORNER STORE", ignoreCase = true) &&
+                        it.ocrText.contains("11.24") &&
                         !it.filename.contains("StubCorp")
                 }
                 assertTrue("rules-fallback proposal missing after key death", fallback != null)
@@ -255,13 +269,12 @@ class ProxyRefineTest {
         return ActivityScenario.launch(share)
     }
 
-    private fun seedReceiptPng(context: Context, name: String): Uri {
-        val bitmap = Bitmap.createBitmap(900, 1100, Bitmap.Config.ARGB_8888)
+    private fun seedReceiptPng(context: Context, name: String, lines: List<String>): Uri {
+        val bitmap = Bitmap.createBitmap(1000, 1150, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.WHITE)
-        val paint = Paint().apply { color = Color.BLACK; textSize = 44f }
-        val lines = listOf("CORNER STORE", "RECEIPT", "MILK 3.50", "BREAD 2.50", "TOTAL \$6.00", "THANK YOU")
-        lines.forEachIndexed { i, line -> canvas.drawText(line, 80f, 160f + i * 110f, paint) }
+        val paint = Paint().apply { color = Color.BLACK; textSize = 46f }
+        lines.forEachIndexed { i, line -> canvas.drawText(line, 80f, 170f + i * 115f, paint) }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
