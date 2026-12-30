@@ -41,14 +41,14 @@ import kotlin.concurrent.thread
  * local stub, never the live proxy:
  *
  *  Phase 1 (stub healthy): a shared receipt is refined THROUGH the
- *  proxy — the Inbox proposal carries the stub's issuer "StubCorp",
+ *  proxy — the Needs review proposal carries the stub's issuer "StubCorp",
  *  which the on-device rule extractor could never produce from this
  *  receipt's text.
  *
  *  Phase 2 (stub answers 403 key_dead — the server-side Gemini key
  *  revoked): another shared receipt is still processed (rules
  *  fallback, proposal appears), and Home shows the non-blocking
- *  "AI naming is unavailable — update DocsApp" prompt.
+ *  "AI naming is unavailable — update DocsApp" prompt on Documents.
  *
  * The proxy URL reaches the app through the launch-intent extra
  * (MainActivity.EXTRA_PROXY_BASE_URL) → the Settings plumbing.
@@ -144,10 +144,10 @@ class ProxyRefineTest {
             )
             launchWithShare(context, receiptA, stub.baseUrl).use {
                 dismissOnboardingIfShown()
-                composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Inbox") }
+                composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Documents") }
                 // Data-level proof first (visibility-independent): the
                 // index holds a proposal whose name came from the stub.
-                // The Inbox LazyColumn only composes the visible window
+                // The Documents LazyColumn only composes the visible window
                 // and other suite classes leave pending docs behind, so
                 // a plain text wait can miss an item below the fold —
                 // the failure mode of the first version of this test.
@@ -159,9 +159,9 @@ class ProxyRefineTest {
                     stub.hits.get() >= 1
                 )
                 assertTrue("proxy-refined proposal missing from the index", refined != null)
-                composeRule.onNodeWithText("Inbox").performClick()
+                composeRule.onNodeWithTag("tab_documents").performClick()
                 swipeSearch("StubCorp", 60_000)
-                screenshot(context, "50-proxy-refined-inbox")
+                screenshot(context, "50-proxy-refined-review")
             }
 
             // ---------- Phase 2: key revoked server-side ----------
@@ -172,7 +172,7 @@ class ProxyRefineTest {
             )
             launchWithShare(context, receiptB, stub.baseUrl).use {
                 dismissOnboardingIfShown()
-                composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Home") }
+                composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Documents") }
                 // The doc is still processed on rules (its proposal is
                 // named from the OCR text, not by the dead proxy)…
                 val fallback = awaitPendingDoc(context) {
@@ -181,10 +181,13 @@ class ProxyRefineTest {
                         !it.filename.contains("StubCorp")
                 }
                 assertTrue("rules-fallback proposal missing after key death", fallback != null)
-                composeRule.onNodeWithText("Inbox").performClick()
+                composeRule.onNodeWithTag("tab_documents").performClick()
                 swipeSearch("Corner-Store", 60_000)
-                // …and Home carries the update prompt.
-                composeRule.onNodeWithText("Home").performClick()
+                // …and Documents carries the update prompt (it sits at
+                // the top of the same tab — no navigation, but the
+                // swipe search above may have scrolled past it: the
+                // prompt is a LazyColumn item now, so scroll back).
+                swipeSearch("AI naming is unavailable", 60_000)
                 try {
                     composeRule.waitUntil(timeoutMillis = 60_000) { tagExists("ai_update_prompt") }
                 } catch (e: Throwable) {
@@ -295,14 +298,14 @@ class ProxyRefineTest {
     private fun dismissOnboardingIfShown() {
         try {
             composeRule.waitUntil(timeoutMillis = 8_000) {
-                tagExists("onboarding_skip") || textExists("Inbox")
+                tagExists("onboarding_skip") || textExists("Documents")
             }
         } catch (e: Throwable) {
             return
         }
         if (tagExists("onboarding_skip")) {
             composeRule.onNodeWithTag("onboarding_skip").performClick()
-            composeRule.waitUntil(timeoutMillis = 15_000) { textExists("Inbox") }
+            composeRule.waitUntil(timeoutMillis = 15_000) { textExists("Documents") }
         }
     }
 
