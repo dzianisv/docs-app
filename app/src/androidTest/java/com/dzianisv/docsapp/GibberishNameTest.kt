@@ -106,10 +106,11 @@ class GibberishNameTest {
                 tokens.all { it.length <= 16 }
             )
 
-            // The Inbox shows the clean name (and, at this confidence,
-            // the guess state) — screenshot it for the release page.
-            composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Inbox") }
-            composeRule.onNodeWithText("Inbox").performClick()
+            // Needs review on Documents shows the clean name (and, at
+            // this confidence, the guess state) — screenshot it for
+            // the release page.
+            composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Documents") }
+            composeRule.onNodeWithTag("tab_documents").performClick()
             composeRule.waitUntil(timeoutMillis = 60_000) {
                 textExists(name.substringBeforeLast('.').take(24))
             }
@@ -149,14 +150,14 @@ class GibberishNameTest {
     private fun dismissOnboardingIfShown() {
         try {
             composeRule.waitUntil(timeoutMillis = 8_000) {
-                tagExists("onboarding_skip") || textExists("Inbox")
+                tagExists("onboarding_skip") || textExists("Documents")
             }
         } catch (e: Throwable) {
             return
         }
         if (tagExists("onboarding_skip")) {
             composeRule.onNodeWithTag("onboarding_skip").performClick()
-            composeRule.waitUntil(timeoutMillis = 15_000) { textExists("Inbox") }
+            composeRule.waitUntil(timeoutMillis = 15_000) { textExists("Documents") }
         }
     }
 
