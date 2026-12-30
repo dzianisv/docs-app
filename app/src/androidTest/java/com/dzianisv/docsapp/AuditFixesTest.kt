@@ -38,14 +38,14 @@ import java.io.FileOutputStream
 
 /**
  * v0.1.12 audit fixes, exercised end to end:
- *  - the Inbox tab carries a pending-count badge (wireframe screen 2);
+ *  - the Documents tab carries a pending-count badge (wireframe frame 2);
  *  - a low-confidence proposal shows the honest low-confidence state
  *    with Rescan / Name manually, not a junk name presented as normal
  *    (Den's "Other_Undated_9-59-M-G-M_…" proposal);
  *  - pending delete asks for confirmation (wireframe screen 11) and
  *    Cancel keeps the document;
- *  - the Home grid has its own search field (wireframe screen 2) that
- *    filters the grid and has a no-match state;
+ *  - the Documents tab has its own search field (wireframe frame 2)
+ *    that searches the whole index and has a no-match state;
  *  - the sample entry point exists in this DEBUG build (the release
  *    source set removes it — proven on the release APK separately).
  *
@@ -59,7 +59,7 @@ class AuditFixesTest {
     val composeRule = createEmptyComposeRule()
 
     @Test
-    fun badgeLowConfidenceDeleteConfirmAndHomeSearch() {
+    fun badgeLowConfidenceDeleteConfirmAndDocumentsSearch() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.uiAutomation.grantRuntimePermission(
@@ -142,26 +142,26 @@ class AuditFixesTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             dismissOnboardingIfShown()
             composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithText("Inbox").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("Documents").fetchSemanticsNodes().isNotEmpty()
             }
 
-            // ---- Inbox badge (wireframe screen 2): 2 pending docs ----
-            // The badge sits inside the Inbox NavigationBarItem, whose
+            // ---- Documents badge (wireframe frame 2): 2 pending docs ----
+            // The badge sits inside the Documents NavigationBarItem, whose
             // semantics merge descendants — the tag only exists in the
             // UNMERGED tree.
             try {
                 composeRule.waitUntil(timeoutMillis = 30_000) {
-                    composeRule.onAllNodesWithTag("inbox_badge", useUnmergedTree = true)
+                    composeRule.onAllNodesWithTag("documents_badge", useUnmergedTree = true)
                         .fetchSemanticsNodes().isNotEmpty()
                 }
             } catch (e: Throwable) {
                 composeRule.onRoot().printToLog("AUDIT")
                 throw e
             }
-            screenshot(context, "20-inbox-badge")
+            screenshot(context, "20-documents-badge")
 
-            // ---- Inbox: low-confidence state + delete confirm ----
-            composeRule.onNodeWithText("Inbox").performClick()
+            // ---- Documents: low-confidence state + delete confirm ----
+            composeRule.onNodeWithTag("tab_documents").performClick()
             // Debug build: the sample entry point is present here; the
             // release build removes it (separate source set).
             composeRule.onNodeWithTag("sample_button", useUnmergedTree = true).assertIsDisplayed()
@@ -193,7 +193,7 @@ class AuditFixesTest {
                 if (!lowFound) throw AssertionError("low_confidence_$lowId never composed after scrolling")
             } catch (e: Throwable) {
                 composeRule.onRoot(useUnmergedTree = true).printToLog("AUDITFAIL")
-                screenshot(context, "21-FAILED-inbox-state")
+                screenshot(context, "21-FAILED-review-state")
                 throw e
             }
             composeRule.onNodeWithTag("low_confidence_$lowId", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
@@ -203,10 +203,15 @@ class AuditFixesTest {
             composeRule.onNodeWithTag("manual_$lowId", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
             screenshot(context, "21-low-confidence")
 
+            // v0.1.21: Dismiss lives in the review card's ⋯ menu.
+            composeRule.waitUntil(timeoutMillis = 15_000) {
+                composeRule.onAllNodesWithTag("review_menu_$lowId", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("review_menu_$lowId", useUnmergedTree = true).performScrollTo().performClick()
             composeRule.waitUntil(timeoutMillis = 15_000) {
                 composeRule.onAllNodesWithTag("delete_$lowId", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithTag("delete_$lowId", useUnmergedTree = true).performScrollTo().performClick()
+            composeRule.onNodeWithTag("delete_$lowId", useUnmergedTree = true).performClick()
             composeRule.waitUntil(timeoutMillis = 15_000) {
                 composeRule.onAllNodesWithText(
                     "The copy DocsApp made for processing is removed", substring = true
@@ -214,7 +219,7 @@ class AuditFixesTest {
             }
             screenshot(context, "22-pending-delete-confirm")
             composeRule.onNodeWithText("Cancel").performClick()
-            // Cancel keeps the document in the inbox.
+            // Cancel keeps the document in Needs review.
             composeRule.waitUntil(timeoutMillis = 15_000) {
                 composeRule.onAllNodesWithTag("pending_name_$lowId", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
@@ -246,16 +251,21 @@ class AuditFixesTest {
                 library.listFiles()?.any { it.name == hiName } == true
             }
 
-            composeRule.onNodeWithText("Home").performClick()
+            // v0.1.21: search is the Documents search field (the same
+            // tab — the click below is a no-op tab tap, kept so the
+            // flow reads like the user's). The accepted doc is found
+            // as a search result row, and the count line is the
+            // whole-index search_count.
+            composeRule.onNodeWithTag("tab_documents").performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithTag("home_search_field", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("search_field", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithTag("home_search_field", useUnmergedTree = true).performClick()
-            composeRule.onNodeWithTag("home_search_field", useUnmergedTree = true).performTextInput("costco")
+            composeRule.onNodeWithTag("search_field", useUnmergedTree = true).performClick()
+            composeRule.onNodeWithTag("search_field", useUnmergedTree = true).performTextInput("costco")
             try {
                 composeRule.waitUntil(timeoutMillis = 30_000) {
-                    composeRule.onAllNodesWithTag("home_search_count", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
-                        composeRule.onAllNodesWithTag("grid_$hiName", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithTag("search_count", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
+                        composeRule.onAllNodesWithTag("explorer_item_$hiId", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
                 }
             } catch (e: Throwable) {
                 composeRule.onRoot().printToLog("AUDIT")
@@ -263,10 +273,10 @@ class AuditFixesTest {
             }
             screenshot(context, "23-home-search")
 
-            composeRule.onNodeWithTag("home_search_field", useUnmergedTree = true).performTextClearance()
-            composeRule.onNodeWithTag("home_search_field", useUnmergedTree = true).performTextInput("zzzqqq")
+            composeRule.onNodeWithTag("search_field", useUnmergedTree = true).performTextClearance()
+            composeRule.onNodeWithTag("search_field", useUnmergedTree = true).performTextInput("zzzqqq")
             composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithTag("home_search_empty", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("search_empty", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
             screenshot(context, "24-home-search-empty")
             assertTrue("no-match state must be shown", true)
@@ -277,7 +287,7 @@ class AuditFixesTest {
         try {
             composeRule.waitUntil(timeoutMillis = 8_000) {
                 composeRule.onAllNodesWithTag("onboarding_skip", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithText("Inbox").fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithText("Documents").fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: Throwable) {
             return
