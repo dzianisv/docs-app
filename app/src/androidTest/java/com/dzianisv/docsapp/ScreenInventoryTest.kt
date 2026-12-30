@@ -60,11 +60,16 @@ import java.io.FileOutputStream
  *
  * The walk never accepts, deletes, renames or saves a signature
  * (the pad is left via Cancel) — other classes share this install
- * and SmokeTest's sample-first review assumption must survive: the
- * seeds carry tiny createdAt values so they sort LAST, and every
- * seeded item is reached with an explicit UiDevice scroll loop
- * (the AutoPipeline/AuditFixes lesson: compose touch swipes do not
- * move these lists).
+ * and SmokeTest's sample-first review assumption must survive.
+ * v0.1.23: the seeds now carry current-time createdAt values, so
+ * they sort FIRST among pre-existing docs (the old tiny values —
+ * 3_000/2_000/2_500 — sorted them LAST, behind ~10 leftover cards
+ * from earlier classes, and the 90 s scroll hunt for the pending
+ * seed's category drop-down never reliably reached it). Anything
+ * later tests create is newer still, so their first-pending
+ * assumptions are untouched. Every seeded item is still reached
+ * with an explicit UiDevice scroll loop (the AutoPipeline/
+ * AuditFixes lesson: compose touch swipes do not move these lists).
  *
  * The scan step uses the same public entry the hoisted Scan button
  * uses (AppViewModel.ingestScannedPages) with a generated page image —
@@ -101,6 +106,10 @@ class ScreenInventoryTest {
         val db = Room.databaseBuilder(context, DocDatabase::class.java, "docs.db")
             .addMigrations(DocDatabase.MIGRATION_2_3)
             .fallbackToDestructiveMigration(true).build()
+        // v0.1.23: seeds are newest-first among pre-existing docs —
+        // see the class comment. Later tests create their docs after
+        // these seeds, so they still sort ahead of them.
+        val now = System.currentTimeMillis()
         val ids = runBlocking {
             val pendingId = db.dao().insert(
                 DocEntity(
@@ -117,7 +126,7 @@ class ScreenInventoryTest {
                     sha256 = "inventory-pending-0001",
                     confidence = 0.92,
                     source = DocEntity.SOURCE_IMPORT,
-                    createdAt = 3_000L
+                    createdAt = now
                 )
             )
             val acceptedId = db.dao().insert(
@@ -135,7 +144,7 @@ class ScreenInventoryTest {
                     sha256 = "inventory-accepted-0002",
                     confidence = 1.0,
                     source = DocEntity.SOURCE_IMPORT,
-                    createdAt = 2_000L
+                    createdAt = now - 2
                 )
             )
             val unreadableId = db.dao().insert(
@@ -158,7 +167,7 @@ class ScreenInventoryTest {
                     sha256 = "inventory-unreadable-0003",
                     confidence = 0.0,
                     source = DocEntity.SOURCE_IMPORT,
-                    createdAt = 2_500L
+                    createdAt = now - 1
                 )
             )
             Triple(pendingId, acceptedId, unreadableId)
