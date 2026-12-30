@@ -1,0 +1,9 @@
+{
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "docsapp-llm-proxy",
+      "runtime": "nodejs20"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "docsapp-llm-proxy",
+  "description": "DocsApp LLM proxy — Firebase Cloud Function (2nd gen) holding the Gemini key server-side",
+  "engines": {
+    "node": "20"
+  },
+  "main": "index.js",
+  "dependencies": {
+    "@google-cloud/functions-framework": "^3.4.0"
+  }
+}
