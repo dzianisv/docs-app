@@ -17,7 +17,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performLongClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextClearance
@@ -369,7 +368,7 @@ class AuditFixesTest {
                 throw e
             }
             composeRule.onNodeWithTag("grid_$hiName", useUnmergedTree = true)
-                .performScrollTo().performLongClick()
+                .performScrollTo().performTouchInput { longClick() }
             // Step 1: the menu dialog's Delete only switches the
             // dialog to its confirm view — nothing is deleted yet.
             composeRule.waitUntil(timeoutMillis = 15_000) {
