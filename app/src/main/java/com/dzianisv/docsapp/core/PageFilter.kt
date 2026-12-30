@@ -2,7 +2,7 @@ package com.dzianisv.docsapp.core
 
 import android.graphics.Bitmap
 
-/** Page filters offered on the scan-review screen (wireframe screen 8). */
+/** Page filters offered in the document view (wireframes v5, frame 5). */
 enum class PageFilter {
     ORIGINAL, GRAYSCALE, BW;
 
