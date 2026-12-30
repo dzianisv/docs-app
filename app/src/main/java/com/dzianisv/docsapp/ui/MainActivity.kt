@@ -504,10 +504,12 @@ fun PendingItem(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, o
             }
         }
         androidx.compose.foundation.layout.Row {
-            TextButton(
-                onClick = { onSign(doc) },
-                modifier = Modifier.padding(start = 16.dp).testTag("sign_${doc.id}")
-            ) { Text("Sign") }
+            if (isSignable(doc)) {
+                TextButton(
+                    onClick = { onSign(doc) },
+                    modifier = Modifier.padding(start = 16.dp).testTag("sign_${doc.id}")
+                ) { Text("Sign") }
+            }
             TextButton(
                 onClick = { onEdit(doc) },
                 modifier = Modifier.testTag("edit_name_${doc.id}")
@@ -675,10 +677,12 @@ fun ExplorerScreen(
                         onClick = { openDoc(context, doc) },
                         modifier = Modifier.padding(start = 16.dp)
                     ) { Text("Open") }
-                    TextButton(
-                        onClick = { onSign(doc) },
-                        modifier = Modifier.testTag("sign_explorer_${doc.id}")
-                    ) { Text("Sign") }
+                    if (isSignable(doc)) {
+                        TextButton(
+                            onClick = { onSign(doc) },
+                            modifier = Modifier.testTag("sign_explorer_${doc.id}")
+                        ) { Text("Sign") }
+                    }
                     TextButton(
                         onClick = { onEdit(doc) },
                         modifier = Modifier.testTag("rename_explorer_${doc.id}")
@@ -705,6 +709,18 @@ fun ExplorerScreen(
             }
         }
     }
+}
+
+/**
+ * Signing stamps a bitmap page, so it only exists for PDFs and
+ * images. Office/text documents get NO Sign button anywhere (a dead
+ * control that opened a screen stuck on "Loading page…" was the
+ * v0.1.14 smoke failure: Explorer's first Sign belonged to a .docx).
+ */
+private fun isSignable(doc: DocEntity): Boolean {
+    val name = doc.filename.lowercase()
+    return name.endsWith(".pdf") || name.endsWith(".png") || name.endsWith(".jpg") ||
+        name.endsWith(".jpeg") || name.endsWith(".webp")
 }
 
 private fun openDoc(context: android.content.Context, doc: DocEntity) {
@@ -1571,7 +1587,11 @@ fun SignScreen(
                 supportingContent = { Text("The signed copy is saved next to the original; the original is not changed.") }
             )
             val pageBitmap = page
-            if (pageBitmap == null) {
+            if (!isSignable(doc)) {
+                // Defensive: the Sign buttons are hidden for these
+                // types, but never sit on "Loading page…" forever.
+                Text("This file type can't be signed in the app yet — signing works on PDFs and scanned images.")
+            } else if (pageBitmap == null) {
                 Text("Loading page…")
             } else {
                 androidx.compose.foundation.layout.Box(
@@ -2038,7 +2058,9 @@ fun DocViewScreen(
                 }
             )
             androidx.compose.foundation.layout.Row {
-                Button(onClick = onSign, modifier = Modifier.testTag("view_sign")) { Text("Sign") }
+                if (isSignable(doc)) {
+                    Button(onClick = onSign, modifier = Modifier.testTag("view_sign")) { Text("Sign") }
+                }
                 OutlinedButton(
                     border = SketchBorder,
                     onClick = { shareDoc(context, doc) },

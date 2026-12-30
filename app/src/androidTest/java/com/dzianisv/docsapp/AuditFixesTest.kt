@@ -108,8 +108,14 @@ class AuditFixesTest {
                     // the FIRST pending row so it is composed on screen
                     // (the tall first item + header otherwise push it
                     // out of the LazyColumn's composed window — three
-                    // runs timed out waiting for its tag).
-                    createdAt = 2_000L
+                    // runs timed out waiting for its tag). The values
+                    // must beat REAL timestamps: since v0.1.15 the
+                    // auto-processing queue turns earlier tests'
+                    // discoveries into pending proposals with real
+                    // createdAt values, and 2_000L lost to them
+                    // (run 52672006532: the seed contract sat first and
+                    // this wait timed out).
+                    createdAt = Long.MAX_VALUE - 1_000L
                 )
             )
             val hiId = db.dao().insert(
@@ -127,7 +133,7 @@ class AuditFixesTest {
                     sha256 = "audit-hi-0002",
                     confidence = 1.0,
                     source = DocEntity.SOURCE_IMPORT,
-                    createdAt = 1_000L
+                    createdAt = Long.MAX_VALUE - 2_000L
                 )
             )
             lowId to hiId

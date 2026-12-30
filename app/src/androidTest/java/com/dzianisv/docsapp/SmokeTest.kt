@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -71,8 +72,11 @@ class SmokeTest {
         screenshot(context, "02-inbox-proposal")
         composeRule.onAllNodesWithText("Receipt_", substring = true)[0].assertIsDisplayed()
 
-        // Accept it into the library.
-        composeRule.onNodeWithContentDescription("Accept").performClick()
+        // Accept it into the library. Since v0.1.15 the Inbox can
+        // hold auto-processed proposals from earlier tests too —
+        // take the first composed Accept (pending sorts newest
+        // first, and the sample was just created).
+        composeRule.onAllNodesWithContentDescription("Accept")[0].performClick()
 
         // It must show up in the Explorer.
         composeRule.onNodeWithText("Explorer").performClick()
