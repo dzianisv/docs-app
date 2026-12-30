@@ -48,7 +48,8 @@ import java.io.FileOutputStream
  *   steps (documents/index, then the Gemini key field, then the
  *   DocsApp AI service switch and the library folder) · 67 Doc view ·
  *   68 Edit name (drop-down) · 69 Signature pad · 70 Place signature ·
- *   71–72 Scan review (preview, then the filters row).
+ *   71–72 Scan review (preview, then the filters row) · 73 the
+ *   could-not-read Inbox state (captured while passing through Inbox).
  *
  * The walk never accepts, deletes, renames or saves a signature
  * (the pad is left via Cancel) — other classes share this install
@@ -130,10 +131,33 @@ class ScreenInventoryTest {
                     createdAt = 2_000L
                 )
             )
-            pendingId to acceptedId
+            val unreadableId = db.dao().insert(
+                DocEntity(
+                    filename = "Other_Undated_InventoryUnreadable.png",
+                    category = "Other",
+                    isoDate = null,
+                    issuer = null,
+                    amount = null,
+                    desc = null,
+                    // Blank OCR = the could-not-read state (wireframe
+                    // screen 11): "No text found" + Rescan / Name
+                    // manually. Captured by this walk itself — the
+                    // AuditFixes capture of the same state did not
+                    // survive the MediaStore export in run 52691423344.
+                    ocrText = "",
+                    status = DocEntity.STATUS_PENDING,
+                    uriString = pendingFile.absolutePath,
+                    localPath = pendingFile.absolutePath,
+                    sha256 = "inventory-unreadable-0003",
+                    confidence = 0.0,
+                    source = DocEntity.SOURCE_IMPORT,
+                    createdAt = 2_500L
+                )
+            )
+            Triple(pendingId, acceptedId, unreadableId)
         }
         db.close()
-        val (pendingId, acceptedId) = ids
+        val (pendingId, acceptedId, unreadableId) = ids
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             dismissOnboardingIfShown()
@@ -160,6 +184,13 @@ class ScreenInventoryTest {
             composeRule.waitUntil(timeoutMillis = 15_000) { tagExists("category_option_Invoice") }
             screenshot(context, "61b-inbox-dropdown-open")
             device.pressBack()
+
+            // ---------- 73 · Could-not-read state (Inbox) ----------
+            scrollUntilTag("reprocess_$unreadableId", device, 60_000)
+            try {
+                composeRule.onNodeWithTag("reprocess_$unreadableId").performScrollTo()
+            } catch (e: Throwable) { /* already in view */ }
+            screenshot(context, "73-could-not-read")
 
             // ---------- 62 · Explorer search ----------
             composeRule.onNodeWithText("Explorer").performClick()
@@ -344,7 +375,13 @@ class ScreenInventoryTest {
     }
 
     private fun tagExists(tag: String): Boolean = try {
-        composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        // UNMERGED tree: ListItem merges its descendants, so tags on
+        // children of a ListItem (pending_name_*, the Settings AI
+        // switch, …) exist ONLY here — the merged-tree check timed
+        // out on pending_name in run 52691423344 (the WireframeScreens
+        // search_count lesson, v0.1.13).
+        composeRule.onAllNodesWithTag(tag, useUnmergedTree = true)
+            .fetchSemanticsNodes().isNotEmpty()
     } catch (e: Throwable) {
         false
     }
