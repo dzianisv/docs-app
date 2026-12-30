@@ -73,11 +73,13 @@ jobs:
           "$AAPT2" dump resources app/build/outputs/apk/release/app-release.apk | grep -q 'mipmap/ic_launcher'
           echo "Launcher icon present in shipped APK:"
           grep "application:" /tmp/badging.txt
+      - name: Stage the APK under its public asset name
+        run: cp app/build/outputs/apk/release/app-release.apk docsapp.apk
       - uses: softprops/action-gh-release@v2
         with:
           name: DocsApp ${{ github.ref_name }}
           files: |
-            app/build/outputs/apk/release/app-release.apk
+            docsapp.apk
             app/build/outputs/bundle/release/app-release.aab
           generate_release_notes: true
           body: |
