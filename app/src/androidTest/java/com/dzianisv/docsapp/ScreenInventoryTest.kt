@@ -174,10 +174,30 @@ class ScreenInventoryTest {
             // ---------- 61 · Inbox: proposal + category drop-down ----------
             composeRule.onNodeWithText("Inbox").performClick()
             scrollUntilTag("category_dropdown_$pendingId", device, 90_000)
-            try {
-                composeRule.onNodeWithTag("category_dropdown_$pendingId").performScrollTo()
-            } catch (e: Throwable) { /* already in view */ }
-            composeRule.waitUntil(timeoutMillis = 15_000) { tagExists("pending_name_$pendingId") }
+            // Land the WHOLE proposal item in the viewport: the name
+            // (top of the item) and the drop-down (bottom) must be
+            // composed together for this shot. performScrollTo on the
+            // drop-down alone pushed the name off the top and out of
+            // composition on the v0.1.17 branch run 52696703253
+            // (15 s pending_name timeout), so nudge gently instead.
+            val landDeadline = System.currentTimeMillis() + 30_000
+            while (System.currentTimeMillis() < landDeadline) {
+                val nameIn = tagExists("pending_name_$pendingId")
+                val dropIn = tagExists("category_dropdown_$pendingId")
+                if (nameIn && dropIn) break
+                if (dropIn && !nameIn) {
+                    device.swipe(
+                        device.displayWidth / 2, (device.displayHeight * 0.45f).toInt(),
+                        device.displayWidth / 2, (device.displayHeight * 0.6f).toInt(), 20
+                    )
+                } else {
+                    device.swipe(
+                        device.displayWidth / 2, (device.displayHeight * 0.6f).toInt(),
+                        device.displayWidth / 2, (device.displayHeight * 0.45f).toInt(), 20
+                    )
+                }
+                Thread.sleep(300)
+            }
             screenshot(context, "61-inbox-dropdown")
             // Open the drop-down menu itself — proof it is a drop-down.
             composeRule.onNodeWithTag("category_dropdown_$pendingId").performClick()
