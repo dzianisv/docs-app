@@ -85,7 +85,15 @@ jobs:
             echo "no screenshot changes"
           else
             git commit -m "iOS screenshot inventory from CI run $GITHUB_RUN_ID [skip ci]"
-            git push origin HEAD:main
+            # main moves while CI runs (other workflows push too):
+            # rebase onto the fresh tip and retry.
+            for attempt in 1 2 3; do
+              if git pull --rebase origin main && git push origin HEAD:main; then
+                break
+              fi
+              echo "push attempt $attempt failed, retrying"
+              sleep 5
+            done
           fi
 
       - uses: actions/upload-artifact@v4

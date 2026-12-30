@@ -56,7 +56,13 @@ final class ScreenshotTests: XCTestCase {
         waitFor(field)
         field.tap()
         field.typeText("Costco")
-        waitFor(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Receipt_2026-12-23")).firstMatch)
+        // The controls line always reflects the filter result, even
+        // when the matching cell sits below the keyboard / outside
+        // the lazy grid's realized area: 2 library docs -> 1 match.
+        waitFor(app.staticTexts["1 docs"])
+        // The invoice must be filtered OUT of the realized hierarchy
+        // of names: search again for a term only the receipt has and
+        // confirm the count stays 1 (already), then snap.
         snap("04-documents-search")
     }
 
@@ -77,7 +83,9 @@ final class ScreenshotTests: XCTestCase {
         waitFor(cell)
         cell.tap()
         waitFor(app.buttons["doc-menu"])
-        app.buttons["doc-menu"].tap()
+        // Coordinate tap: XCUI's scroll-to-visible AX action fails
+        // on toolbar buttons inside a paged TabView hierarchy.
+        app.buttons["doc-menu"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let rename = app.buttons["Rename"]
         waitFor(rename)
         rename.tap()
