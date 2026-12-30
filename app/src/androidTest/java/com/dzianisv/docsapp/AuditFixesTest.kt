@@ -368,7 +368,7 @@ class AuditFixesTest {
                 throw e
             }
             composeRule.onNodeWithTag("grid_$hiName", useUnmergedTree = true)
-                .performScrollTo().performTouchInput { longClick() }
+                .performScrollTo().performTouchInput { down(center); advanceEventTime(1_000); up() }
             // Step 1: the menu dialog's Delete only switches the
             // dialog to its confirm view — nothing is deleted yet.
             composeRule.waitUntil(timeoutMillis = 15_000) {
