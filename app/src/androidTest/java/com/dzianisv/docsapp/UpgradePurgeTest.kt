@@ -37,8 +37,8 @@ import java.io.FileOutputStream
  * Expected after the upgrade:
  *  - the photo row and the text row are GONE from the index (the
  *    v0.1.7 / v0.1.10 one-time purges fired on first launch);
- *  - the accepted PDF is still in the Explorer (nothing accepted is
- *    ever purged);
+ *  - the accepted PDF is still in the Documents library (nothing
+ *    accepted is ever purged);
  *  - Settings shows both purge notes with their counts.
  *
  * The test SKIPS itself unless the job passes -e upgradeSeeded true,
@@ -62,17 +62,21 @@ class UpgradePurgeTest {
             // must be up directly.
             try {
                 composeRule.waitUntil(timeoutMillis = 30_000) {
-                    composeRule.onAllNodesWithText("Inbox").fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithText("Documents").fetchSemanticsNodes().isNotEmpty()
                 }
             } catch (e: Throwable) {
                 composeRule.onRoot().printToLog("UPGRADE")
                 throw e
             }
 
-            // Inbox: neither the photo nor the text proposal survives.
-            composeRule.onNodeWithText("Inbox").performClick()
+            // Needs review on Documents: neither the photo nor the
+            // text proposal survives (v0.1.21: there is no separate
+            // review tab and no "empty" placeholder — the section is
+            // simply absent, so the wait is for the Documents screen
+            // itself, via its search field or the batch button).
+            composeRule.onNodeWithTag("tab_documents").performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithText("Inbox is empty").fetchSemanticsNodes().isNotEmpty() ||
+                composeRule.onAllNodesWithTag("search_field").fetchSemanticsNodes().isNotEmpty() ||
                     composeRule.onAllNodesWithTag("accept_all").fetchSemanticsNodes().isNotEmpty()
             }
             // Give the purge (launched from the ViewModel init) time to
@@ -88,10 +92,10 @@ class UpgradePurgeTest {
                 composeRule.onAllNodesWithText("UpgradeNotes", substring = true)
                     .fetchSemanticsNodes().isEmpty()
             )
-            screenshot(context, "30-upgrade-inbox")
+            screenshot(context, "30-upgrade-documents")
 
-            // Explorer: the accepted PDF survived the upgrade.
-            composeRule.onNodeWithText("Explorer").performClick()
+            // Documents library: the accepted PDF survived the upgrade
+            // (already on Documents — no navigation).
             try {
                 composeRule.waitUntil(timeoutMillis = 30_000) {
                     // The accepted row carries its BUILT name, not the
@@ -106,7 +110,7 @@ class UpgradePurgeTest {
                 composeRule.onRoot().printToLog("UPGRADE")
                 throw AssertionError("accepted document lost in the upgrade", e)
             }
-            screenshot(context, "31-upgrade-explorer")
+            screenshot(context, "31-upgrade-documents-library")
 
             // Settings: both purge notes are stated, with counts.
             composeRule.onNodeWithText("Settings").performClick()
