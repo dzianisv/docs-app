@@ -71,8 +71,12 @@ object NameQuality {
         }.count { it }
         // No vowels at all in 5+ letters: "zzqqx", "bcdfg".
         if (letters.length >= 5 && vowelCount(letters) == 0) return true
-        // Almost no vowels in 6+ letters: "hjklpo", "asdfgh".
-        if (letters.length >= 6 && vowelCount(letters) * 100 < letters.length * 18) return true
+        // Almost no vowels in 6+ letters. 15%, not 18: "Rhythm" is
+        // 1/6 = 16.7% and is a real word (the y-vowel counts); the
+        // mash tokens this rule used to catch at 18% ("hjklpo",
+        // "asdfgh", "qwertz") are still caught by the keyboard-row
+        // rule below.
+        if (letters.length >= 6 && vowelCount(letters) * 100 < letters.length * 15) return true
         if (letters.length >= 7) {
             var run = 0
             letters.forEachIndexed { i, c ->
