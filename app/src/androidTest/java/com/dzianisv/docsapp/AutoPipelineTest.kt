@@ -112,14 +112,29 @@ class AutoPipelineTest {
             val wanted = listOf("Contract_", "Invoice_", "Corner-Store")
             val foundNames = mutableSetOf<String>()
             val deadline = System.currentTimeMillis() + 180_000
+            // Bidirectional cycles: proposals land over time and sort
+            // newest-first, so the last-processed one (the .docx)
+            // sits at the TOP — a down-only loop scrolled past it in
+            // run 52674625092 and never came back. Each cycle returns
+            // to the top, then steps down, checking after every swipe.
             while (System.currentTimeMillis() < deadline && foundNames.size < wanted.size) {
-                wanted.forEach { if (textExists(it)) foundNames += it }
-                if (foundNames.size == wanted.size) break
-                device.swipe(
-                    device.displayWidth / 2, (device.displayHeight * 0.75f).toInt(),
-                    device.displayWidth / 2, (device.displayHeight * 0.3f).toInt(), 12
-                )
-                Thread.sleep(500)
+                repeat(4) {
+                    device.swipe(
+                        device.displayWidth / 2, (device.displayHeight * 0.3f).toInt(),
+                        device.displayWidth / 2, (device.displayHeight * 0.75f).toInt(), 12
+                    )
+                }
+                var steps = 0
+                while (System.currentTimeMillis() < deadline && foundNames.size < wanted.size && steps < 8) {
+                    wanted.forEach { if (textExists(it)) foundNames += it }
+                    if (foundNames.size == wanted.size) break
+                    device.swipe(
+                        device.displayWidth / 2, (device.displayHeight * 0.75f).toInt(),
+                        device.displayWidth / 2, (device.displayHeight * 0.3f).toInt(), 12
+                    )
+                    Thread.sleep(500)
+                    steps++
+                }
             }
             if (foundNames.size < wanted.size) {
                 composeRule.onRoot().printToLog("PIPELINE")

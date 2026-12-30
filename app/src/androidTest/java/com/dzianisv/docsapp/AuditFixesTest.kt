@@ -104,18 +104,16 @@ class AuditFixesTest {
                     sha256 = "audit-low-0001",
                     confidence = 0.25,
                     source = DocEntity.SOURCE_IMPORT,
-                    // pending() sorts createdAt DESC: make the low doc
-                    // the FIRST pending row so it is composed on screen
-                    // (the tall first item + header otherwise push it
-                    // out of the LazyColumn's composed window — three
-                    // runs timed out waiting for its tag). The values
-                    // must beat REAL timestamps: since v0.1.15 the
-                    // auto-processing queue turns earlier tests'
-                    // discoveries into pending proposals with real
-                    // createdAt values, and 2_000L lost to them
-                    // (run 52672006532: the seed contract sat first and
-                    // this wait timed out).
-                    createdAt = Long.MAX_VALUE - 1_000L
+                    // pending() sorts createdAt DESC. Small values
+                    // keep these seeds LAST in the Inbox — deliberate:
+                    // SmokeTest's freshly created sample proposal must
+                    // stay the FIRST composed item or its no-scroll
+                    // wait dies (proven in run 52674625092, where
+                    // near-MAX seed values put this low doc on top and
+                    // pushed the sample below the fold). This test
+                    // reaches its own items with an explicit
+                    // UiDevice scroll loop instead.
+                    createdAt = 2_000L
                 )
             )
             val hiId = db.dao().insert(
@@ -133,7 +131,7 @@ class AuditFixesTest {
                     sha256 = "audit-hi-0002",
                     confidence = 1.0,
                     source = DocEntity.SOURCE_IMPORT,
-                    createdAt = Long.MAX_VALUE - 2_000L
+                    createdAt = 1_000L
                 )
             )
             lowId to hiId
@@ -170,27 +168,29 @@ class AuditFixesTest {
             // The pending item is BELOW the fold: the inbox header +
             // "Accept all" + the first (tall) pending item push it off
             // screen, and a LazyColumn does not compose off-screen
-            // items — their tags never enter the semantics tree. Two
-            // runs (v0.1.13, f353f8f4) timed out on the bare wait even
-            // with the unmerged tree. Scroll while waiting.
-            // Scroll with UiDevice (OS-level swipe — the compose
-            // touch-injection swipe did not move the list in run
-            // 51709236650). On timeout, dump the unmerged tree and
-            // photograph the screen: three runs have now failed this
-            // wait, so the next failure must carry its own evidence.
+            // items — their tags never enter the semantics tree.
+            // Explicit scroll loop with OS-level UiDevice swipes
+            // (compose touch-injection did not move the list in run
+            // 51709236650; a swipe inside waitUntil's condition also
+            // lost the race in run 52672006532 once auto-processing
+            // put a real proposal above this seed). On timeout, dump
+            // the unmerged tree and photograph the screen.
             try {
-                composeRule.waitUntil(timeoutMillis = 30_000) {
-                    val found = composeRule.onAllNodesWithTag("low_confidence_$lowId", useUnmergedTree = true)
+                val device = androidx.test.uiautomator.UiDevice.getInstance(instrumentation)
+                val scrollDeadline = System.currentTimeMillis() + 90_000
+                var lowFound = false
+                while (System.currentTimeMillis() < scrollDeadline && !lowFound) {
+                    lowFound = composeRule.onAllNodesWithTag("low_confidence_$lowId", useUnmergedTree = true)
                         .fetchSemanticsNodes().isNotEmpty()
-                    if (!found) {
-                        val device = androidx.test.uiautomator.UiDevice.getInstance(instrumentation)
+                    if (!lowFound) {
                         device.swipe(
                             device.displayWidth / 2, (device.displayHeight * 0.75f).toInt(),
                             device.displayWidth / 2, (device.displayHeight * 0.25f).toInt(), 12
                         )
+                        Thread.sleep(500)
                     }
-                    found
                 }
+                if (!lowFound) throw AssertionError("low_confidence_$lowId never composed after scrolling")
             } catch (e: Throwable) {
                 composeRule.onRoot(useUnmergedTree = true).printToLog("AUDITFAIL")
                 screenshot(context, "21-FAILED-inbox-state")
