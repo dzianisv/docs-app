@@ -54,7 +54,7 @@ jobs:
             --path TestResults.xcresult \
             --output-path /tmp/attachments || true
           python3 - << 'PYEOF'
-          import json, os, shutil, glob
+          import json, os, re, shutil, glob
           manifest = "/tmp/attachments/manifest.json"
           copied = 0
           if os.path.exists(manifest):
@@ -69,6 +69,9 @@ jobs:
                       base = os.path.basename(name)
                       if not base.endswith(".png"):
                           base += ".png"
+                      # xcresulttool appends _<index>_<UUID>: strip it
+                      # so the inventory keeps stable, readable names.
+                      base = re.sub(r"_\d+_[0-9A-Fa-f-]{36}\.png$", ".png", base)
                       shutil.copy(src, os.path.join("docs/smoke-screenshots-ios", base))
                       copied += 1
           print(f"copied {copied} screenshots")
