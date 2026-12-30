@@ -105,6 +105,11 @@ enum SampleData {
                                sha256: "sample-blank", confidence: 0, source: "sample")
             item.processed = true
             store.items.insert(item, at: 0)
+            // Persist: later tests relaunch the app, and an
+            // in-memory-only seed vanishes on relaunch (this is
+            // exactly what the first auto-accept CI run caught —
+            // test07 found no Couldn't read strip after relaunch).
+            store.update(item)
         }
         _ = fm
     }
