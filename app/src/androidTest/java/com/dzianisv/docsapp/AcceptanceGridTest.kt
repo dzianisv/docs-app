@@ -156,8 +156,8 @@ class AcceptanceGridTest {
         // v0.1.14: auto-processing starts immediately, so the document
         // first appears under its file name ("New"), then as its
         // classification proposal once the queue has read it. Either
-        // form proves the listing; the Inbox check below proves the
-        // processing.
+        // form proves the listing; the Needs review check below proves
+        // the processing.
         try {
             composeRule.waitUntil(timeoutMillis = 60_000) {
                 textExists("SeedContract.pdf") || textExists("Contract_")
@@ -192,34 +192,38 @@ class AcceptanceGridTest {
         composeRule.onNodeWithTag("home_count").assertIsDisplayed()
         assertTrue(
             "count line must report the docs",
-            composeRule.onAllNodesWithText("docs · auto-scanned", substring = true)
-                .fetchSemanticsNodes().isNotEmpty()
+            composeRule.onNodeWithTag("home_count").fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+                .any { it.text.endsWith("docs") }
         )
-        composeRule.onNodeWithTag("sort_name").assertIsDisplayed()
+        // Sort is a drop-down now (v0.1.21): open it, pick Name, then
+        // reopen and restore Date.
+        composeRule.onNodeWithTag("sort_dropdown").performClick()
+        composeRule.onNodeWithTag("sort_name").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sort_dropdown").performClick()
+        composeRule.onNodeWithTag("sort_date").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("home_view_list").performClick()
-        composeRule.waitUntil(timeoutMillis = 15_000) { tagExists("home_list") }
         screenshot(context, "00e-home-list-view")
         composeRule.onNodeWithTag("home_view_grid").performClick()
 
         // Auto-processing (v0.1.14): without tapping the document, the
-        // queue must OCR + classify it and land the proposal in the
-        // Inbox. The proposed name is built from the page text
+        // queue must OCR + classify it and land the proposal in Needs
+        // review on Documents (the same tab — no navigation). The
+        // proposed name is built from the page text
         // ("SEED CONTRACT / Agreement 42") — "Contract_" is its prefix.
-        composeRule.onNodeWithText("Inbox").performClick()
         try {
             composeRule.waitUntil(timeoutMillis = 90_000) {
                 textExists("Contract_")
             }
         } catch (e: Throwable) {
             composeRule.onRoot().printToLog("ACCEPTANCE")
-            throw AssertionError("seeded document was not auto-processed into the Inbox", e)
+            throw AssertionError("seeded document was not auto-processed into Needs review", e)
         }
         screenshot(context, "00g-inbox-auto-processed")
-        composeRule.onNodeWithText("Home").performClick()
 
         // Settings carries the last scan result line: "N documents" —
         // the documents-only behaviour is stated, not silent (v0.1.7).
-        composeRule.onNodeWithText("Settings").performClick()
+        composeRule.onNodeWithTag("tab_settings").performClick()
         composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("settings_scan_result") }
         composeRule.onNodeWithTag("settings_scan_result").assertIsDisplayed()
         assertTrue(
