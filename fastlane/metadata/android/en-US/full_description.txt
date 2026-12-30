@@ -1,0 +1,25 @@
+DocsApp is a document scanner that files your paperwork for you. Scan a receipt, contract, fine or certificate and DocsApp reads it on your phone, gives it a name you can actually find later — Receipt_2026-12-03_Costco_124-50 — and indexes the full text so any document is one search away.
+
+No account. No cloud uploads. OCR and classification run on-device, so your documents stay on your phone.
+
+WHAT IT DOES
+• Document scanner with auto-crop, grayscale and B&W filters, multi-page PDFs
+• Automatic naming: category, date, issuer and amount extracted from the page — Receipt, Invoice, Contract, Fine, Ticket, Insurance, Tax, Gift Certificate and more
+• Your existing documents, listed automatically: DocsApp shows the document files already on your phone (PDFs, Office files) in one grid — photos and screenshots are never mixed in
+• Full-text search across every scanned page, with the matching snippet shown for each result
+• Sign documents: draw your signature or use a photo of it, place it on the page, save a signed copy — the original stays untouched
+• Optional AI refinement with your own free Gemini key; without a key, on-device rules do the naming
+
+PERFECT FOR
+• Receipts and expenses you need at tax time
+• Contracts, warranties and insurance papers
+• Tickets, fines and certificates that get lost in Downloads
+• Anyone whose "documents" folder is a pile of IMG_4832.jpg
+
+DESIGNED LIKE PAPER
+The whole app looks hand-drawn on paper — black ink on white, no ads, no feeds, nothing competing with your documents.
+
+PRIVATE BY DESIGN
+Scanning, OCR and the search index never leave your device. There is no DocsApp server and nothing to sign up for.
+
+Scan it, name it, find it again. Download DocsApp and clear the paper pile today.
