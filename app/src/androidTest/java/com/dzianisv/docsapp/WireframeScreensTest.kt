@@ -38,9 +38,10 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * Wireframe screens 9 + 10 and the Inbox batch action (v0.1.6):
+ * Wireframe screens 9 + 10 and the review batch action (v0.1.6;
+ * v0.1.21: all of it lives on the Documents tab):
  * a high-confidence pending doc is batch-accepted ("Accept all 95%+"),
- * found in Explorer by an OCR term with a match snippet, renamed in the
+ * found by Documents search by an OCR term with a match snippet, renamed in the
  * edit-name screen (the filename rebuilds live from the fields), and its
  * OCR text opens from the document view.
  *
@@ -110,11 +111,11 @@ class WireframeScreensTest {
             // its explicit continue button (SmokeTest does the same).
             dismissOnboardingIfShown()
             composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithText("Inbox").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("Documents").fetchSemanticsNodes().isNotEmpty()
             }
 
-            // ---- Inbox: batch accept (wireframe screen 11 action) ----
-            composeRule.onNodeWithText("Inbox").performClick()
+            // ---- Needs review on Documents: batch accept (wireframe action) ----
+            composeRule.onNodeWithTag("tab_documents").performClick()
             try {
                 composeRule.waitUntil(timeoutMillis = 30_000) {
                     composeRule.onAllNodesWithTag("accept_all").fetchSemanticsNodes().isNotEmpty()
@@ -123,7 +124,7 @@ class WireframeScreensTest {
                 composeRule.onRoot().printToLog("WIREFRAME")
                 throw e
             }
-            screenshot(context, "10-inbox-batch")
+            screenshot(context, "10-review-batch")
             composeRule.onNodeWithTag("accept_all").performClick()
             // The seeded doc leaves the inbox.
             composeRule.waitUntil(timeoutMillis = 30_000) {
@@ -135,8 +136,8 @@ class WireframeScreensTest {
                 library.listFiles()?.any { it.name == builtName } == true
             }
 
-            // ---- Explorer search with snippet (wireframe screen 10) ----
-            composeRule.onNodeWithText("Explorer").performClick()
+            // ---- Documents search with snippet (wireframe frame 4) ----
+            // Search lives on Documents itself now — no tab switch.
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 composeRule.onAllNodesWithTag("search_field").fetchSemanticsNodes().isNotEmpty()
             }
@@ -198,14 +199,18 @@ class WireframeScreensTest {
                 throw e
             }
 
-            // ---- Document view (wireframe screen 4) ----
+            // ---- Document view (wireframes v5, frame 5) ----
             composeRule.onNodeWithTag("explorer_item_$docId").performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithTag("view_rename").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("view_sign").fetchSemanticsNodes().isNotEmpty()
             }
             screenshot(context, "12-doc-view")
 
-            // ---- Edit name (wireframe screen 9) ----
+            // ---- Edit name (wireframe frame 9), via the view ⋯ menu ----
+            composeRule.onNodeWithTag("view_menu").performClick()
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                composeRule.onAllNodesWithTag("view_rename").fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.onNodeWithTag("view_rename").performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 composeRule.onAllNodesWithTag("edit_about").fetchSemanticsNodes().isNotEmpty()
@@ -236,7 +241,11 @@ class WireframeScreensTest {
                 library.listFiles()?.any { it.name == renamedName } == true
             )
 
-            // ---- View text (OCR) ----
+            // ---- View text (OCR), via the view ⋯ menu ----
+            composeRule.onNodeWithTag("view_menu").performClick()
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                composeRule.onAllNodesWithTag("view_text").fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.onNodeWithTag("view_text").performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 composeRule.onAllNodesWithTag("ocr_text").fetchSemanticsNodes().isNotEmpty()
@@ -250,7 +259,7 @@ class WireframeScreensTest {
         try {
             composeRule.waitUntil(timeoutMillis = 8_000) {
                 composeRule.onAllNodesWithTag("onboarding_skip").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithText("Inbox").fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithText("Documents").fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: Throwable) {
             return
