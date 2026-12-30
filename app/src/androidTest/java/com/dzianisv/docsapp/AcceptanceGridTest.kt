@@ -153,9 +153,14 @@ class AcceptanceGridTest {
         composeRule.onNodeWithTag("onboarding_finish").performClick()
 
         // The grid must now list the seeded documents — no import tap.
+        // v0.1.14: auto-processing starts immediately, so the document
+        // first appears under its file name ("New"), then as its
+        // classification proposal once the queue has read it. Either
+        // form proves the listing; the Inbox check below proves the
+        // processing.
         try {
             composeRule.waitUntil(timeoutMillis = 60_000) {
-                textExists("SeedContract.pdf")
+                textExists("SeedContract.pdf") || textExists("Contract_")
             }
         } catch (e: Throwable) {
             composeRule.onRoot().printToLog("ACCEPTANCE")
@@ -181,11 +186,6 @@ class AcceptanceGridTest {
                 .fetchSemanticsNodes().isEmpty()
         )
         screenshot(context, "00d-home-grid-seeded")
-        composeRule.onNodeWithTag("grid_SeedContract.pdf").assertIsDisplayed()
-        assertTrue(
-            "seeded docs must be badged as New",
-            composeRule.onAllNodesWithText("New").fetchSemanticsNodes().isNotEmpty()
-        )
 
         // Wireframe screen 2 controls: the "N docs · auto-scanned" line,
         // the sort chips and the grid/list toggle must all be there.
@@ -198,9 +198,24 @@ class AcceptanceGridTest {
         composeRule.onNodeWithTag("sort_name").assertIsDisplayed()
         composeRule.onNodeWithTag("home_view_list").performClick()
         composeRule.waitUntil(timeoutMillis = 15_000) { tagExists("home_list") }
-        composeRule.onNodeWithTag("grid_SeedContract.pdf").assertIsDisplayed()
         screenshot(context, "00e-home-list-view")
         composeRule.onNodeWithTag("home_view_grid").performClick()
+
+        // Auto-processing (v0.1.14): without tapping the document, the
+        // queue must OCR + classify it and land the proposal in the
+        // Inbox. The proposed name is built from the page text
+        // ("SEED CONTRACT / Agreement 42") — "Contract_" is its prefix.
+        composeRule.onNodeWithText("Inbox").performClick()
+        try {
+            composeRule.waitUntil(timeoutMillis = 90_000) {
+                textExists("Contract_")
+            }
+        } catch (e: Throwable) {
+            composeRule.onRoot().printToLog("ACCEPTANCE")
+            throw AssertionError("seeded document was not auto-processed into the Inbox", e)
+        }
+        screenshot(context, "00g-inbox-auto-processed")
+        composeRule.onNodeWithText("Home").performClick()
 
         // Settings carries the last scan result line: "N documents" —
         // the documents-only behaviour is stated, not silent (v0.1.7).

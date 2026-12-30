@@ -13,6 +13,7 @@ import com.dzianisv.docsapp.core.Discovery
 import com.dzianisv.docsapp.core.FilenameBuilder
 import com.dzianisv.docsapp.core.GeminiClient
 import com.dzianisv.docsapp.core.Ocr
+import com.dzianisv.docsapp.core.OfficeText
 import com.dzianisv.docsapp.core.RuleExtractor
 import com.dzianisv.docsapp.core.SampleReceipt
 import com.dzianisv.docsapp.core.SignatureStore
@@ -20,6 +21,7 @@ import com.dzianisv.docsapp.data.DocDatabase
 import com.dzianisv.docsapp.data.DocEntity
 import com.dzianisv.docsapp.data.SettingsStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -55,6 +57,88 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         dao.pending().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val accepted: StateFlow<List<DocEntity>> =
         dao.accepted().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** The whole index: inbox proposals + library. Explorer searches this. */
+    val indexed: StateFlow<List<DocEntity>> =
+        combine(pending, accepted) { p, a -> p + a }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    // ---------------- Background processing (v0.1.14) ----------------
+
+    /** Live progress of the auto-processing queue, shown on Home + Settings. */
+    data class ProcessingState(
+        val active: Boolean = false,
+        val done: Int = 0,
+        val total: Int = 0,
+        val currentName: String? = null
+    )
+
+    private val _processing = MutableStateFlow(ProcessingState())
+    val processing: StateFlow<ProcessingState> = _processing
+
+    /**
+     * Discovered files whose processing FAILED (uri -> error). They stay
+     * on the grid badged "Could not read" and are counted in Settings —
+     * silent non-processing was the v0.1.13 defect Den reported.
+     */
+    private val _failedFound = MutableStateFlow<Map<String, String>>(emptyMap())
+    val failedFound: StateFlow<Map<String, String>> = _failedFound
+
+    private val processQueue = ArrayDeque<Discovery.Found>()
+    private var processJob: Job? = null
+    private var queueDone = 0
+    private var queueTotal = 0
+    /** URIs already attempted since this process started (failed ones retry on next launch / manual rescan, not on every resume). */
+    private val attemptedFound = mutableSetOf<String>()
+
+    private fun enqueueProcessing(items: List<Discovery.Found>, force: Boolean) {
+        val fresh = items.filter { f ->
+            val key = f.uri.toString()
+            (force || key !in attemptedFound) && processQueue.none { it.uri.toString() == key }
+        }
+        if (fresh.isEmpty()) return
+        processQueue.addAll(fresh)
+        if (processJob?.isActive == true) {
+            queueTotal += fresh.size
+            _processing.value = _processing.value.copy(total = queueTotal)
+            return
+        }
+        queueDone = 0
+        queueTotal = processQueue.size
+        processJob = viewModelScope.launch { runProcessQueue() }
+    }
+
+    private suspend fun runProcessQueue() {
+        _busy.value = true
+        try {
+            while (processQueue.isNotEmpty()) {
+                val item = processQueue.removeFirst()
+                val key = item.uri.toString()
+                attemptedFound += key
+                _processing.value = ProcessingState(true, queueDone, queueTotal, item.name)
+                try {
+                    val source =
+                        if (item.origin == "saf") DocEntity.SOURCE_SAF else DocEntity.SOURCE_DISCOVERED
+                    ingestOne(item.uri, source, item.name)
+                    settings.addDiscoverySeen(listOf(key))
+                    if (_failedFound.value.containsKey(key)) {
+                        _failedFound.value = _failedFound.value - key
+                    }
+                    _deviceDocs.value = _deviceDocs.value.filterNot { it.uri.toString() == key }
+                } catch (e: Exception) {
+                    // Visible failure, never silent: the item stays on
+                    // the grid badged "Could not read" (tap = retry) and
+                    // is counted in the Settings pipeline line.
+                    _failedFound.value = _failedFound.value + (key to (e.message ?: "unreadable"))
+                }
+                queueDone++
+                _processing.value = ProcessingState(true, queueDone, queueTotal, null)
+            }
+        } finally {
+            _processing.value = ProcessingState(false, queueDone, queueTotal, null)
+            _busy.value = false
+        }
+    }
     val geminiKey: StateFlow<String> =
         settings.geminiApiKey.stateIn(viewModelScope, SharingStarted.Eagerly, "")
     val folderUri: StateFlow<String?> =
@@ -91,7 +175,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * visible with zero import steps.
      */
     val gridItems: StateFlow<List<GridItem>> =
-        combine(pending, accepted, _deviceDocs) { pendingDocs, acceptedDocs, found ->
+        combine(pending, accepted, _deviceDocs, _failedFound) { pendingDocs, acceptedDocs, found, failed ->
             val items = mutableListOf<GridItem>()
             for (f in found) {
                 items += GridItem(
@@ -99,7 +183,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     name = f.name,
                     uriString = f.uri.toString(),
                     isPdf = f.isPdf,
-                    label = "New",
+                    // A file that failed processing says so on its card
+                    // (wireframe screen 11) instead of sitting as "New".
+                    label = if (failed.containsKey(f.uri.toString())) "Could not read" else "New",
                     doc = null,
                     found = f
                 )
@@ -132,9 +218,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var rescanning = false
 
     /**
-     * Listing-only rescan: refreshes the device documents shown in the
-     * grid (MediaStore + picked SAF folder). Never ingests anything —
-     * processing starts when the user taps a grid item.
+     * Rescan: refresh the device documents shown in the grid
+     * (MediaStore + picked SAF folder), then AUTO-PROCESS every
+     * unprocessed one in the background queue (v0.1.14). Until v0.1.13
+     * this only listed: recognition started when the user tapped each
+     * grid item one by one, so on a real phone the index stayed empty
+     * and nothing was searchable — Den's report. A manual rescan also
+     * retries files that failed earlier.
      */
     fun rescan(manual: Boolean = false) {
         viewModelScope.launch {
@@ -157,8 +247,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 settings.setLastScanCount(merged.size)
                 _deviceDocs.value = Discovery.listNew(merged, seen, acceptedNames)
                 if (manual) {
-                    _message.value = "${_deviceDocs.value.size} unprocessed document(s) on this phone — see the Home grid"
+                    _message.value = "${_deviceDocs.value.size} unprocessed document(s) on this phone — processing them now"
                 }
+                enqueueProcessing(_deviceDocs.value, force = manual)
             } catch (e: Exception) {
                 if (manual) _message.value = "Rescan failed: ${e.message}"
             } finally {
@@ -184,8 +275,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Tapping a "New" grid item: mark it seen and run the rename pipeline on it. */
+    /** Tapping a "New" grid item: mark it seen and run the rename pipeline on it. A tap on a "Could not read" item is its retry. */
     fun ingestFound(found: Discovery.Found) {
+        val key = found.uri.toString()
+        if (_failedFound.value.containsKey(key)) {
+            _failedFound.value = _failedFound.value - key
+            attemptedFound -= key
+        }
         viewModelScope.launch { settings.addDiscoverySeen(listOf(found.uri.toString())) }
         val source =
             if (found.origin == "saf") DocEntity.SOURCE_SAF else DocEntity.SOURCE_DISCOVERED
@@ -294,12 +390,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         originalName: String?
     ) {
         val ctx = getApplication<Application>()
-        // OCR only makes sense for PDFs and images. Office/text documents
-        // are named from their file name instead of being fed to OCR.
+        // Text sources: PDFs are OCR'd page by page (up to
+        // Ocr.PDF_PAGE_CAP pages — v0.1.14; before, only page 1 was
+        // read, so multi-page documents were classified from their
+        // cover and their inner words were unsearchable). Images are
+        // OCR'd. .docx/.odt carry real text in their XML — extracted
+        // by OfficeText (before v0.1.14 they were named from the file
+        // name and indexed nothing). Other types fall back to the
+        // file name below.
         val ocrText = try {
             if (ext == "pdf") {
-                val bmp = withContext(Dispatchers.IO) { Ocr.pdfFirstPage(local) }
-                if (bmp != null) Ocr.fromBitmap(bmp) else ""
+                withContext(Dispatchers.IO) { Ocr.pdfText(local) }
+            } else if (ext == "docx" || ext == "odt") {
+                withContext(Dispatchers.IO) { OfficeText.extract(local, ext) }
             } else if (ext in IMAGE_EXTS_FOR_OCR) {
                 val first = Ocr.fromUri(ctx, Uri.fromFile(local))
                 if (first.isNotBlank()) {
@@ -1087,32 +1190,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val discoveryDone: StateFlow<Boolean> =
         settings.discoveryDone.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    /** Finds existing documents via MediaStore and feeds new ones into the inbox pipeline. */
+    /**
+     * The Explorer "Rescan" action: a manual rescan — relists the
+     * phone's documents and (v0.1.14) auto-processes everything new,
+     * retries included. Before v0.1.14 this hidden button was the ONLY
+     * auto-ingest entry point in the app, capped at 30 files, with
+     * failures silently skipped.
+     */
     fun discoverNew() {
-        viewModelScope.launch {
-            _busy.value = true
-            try {
-                val ctx = getApplication<Application>()
-                val found = withContext(Dispatchers.IO) { com.dzianisv.docsapp.core.Discovery.findDocuments(ctx) }
-                val seen = settings.discoverySeen.first()
-                val fresh = found.filter { it.uri.toString() !in seen }.take(30)
-                settings.addDiscoverySeen(found.map { it.uri.toString() })
-                if (fresh.isEmpty()) {
-                    _message.value = "No new documents found on this phone"
-                } else {
-                    _message.value = "Found ${fresh.size} document(s) — processing"
-                    for (item in fresh) {
-                        try {
-                            ingestOne(item.uri, DocEntity.SOURCE_DISCOVERED, item.name)
-                        } catch (e: Exception) { /* skip unreadable */ }
-                    }
-                }
-            } catch (e: Exception) {
-                _message.value = "Discovery failed: ${e.message}"
-            } finally {
-                _busy.value = false
-            }
-        }
+        rescan(manual = true)
     }
 
     // ---------------- Delete (Explorer) ----------------
