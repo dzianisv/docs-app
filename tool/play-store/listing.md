@@ -7,25 +7,24 @@ listing back in a fresh edit. The older `fastlane/metadata/android/en-US/`
 files are superseded by this file (ASO pass of 2026-12-24 consolidated
 here 2026-12-29 after a `growth-aso` pass, then the `aso` skill pass).
 
-STATUS 2026-12-29 (21:1x PT, verified by fresh-edit API readback):
-App record exists (created in Console, VIBE TECHNOLOGIES, LLC).
-Publish workflow run 52682047253 landed versionCode 16: internal track
-= 0.1.15 status completed; production track = 0.1.15 status draft —
-both read back live. Listing APPLY attempted via Publisher API: title,
-short and full description staged with `listings.update` and all 8
-images (icon, feature graphic, 6 phone screenshots in bundle order)
-uploaded into edit 01883385313639931031 — but `edits.commit` returns
-403 PERMISSION_DENIED for any edit containing store-listing changes
-(isolated: an empty edit and the workflow's release edits commit fine
-with the same SA). The playstore-deploy SA lacks the "Manage store
-presence" permission FOR THIS APP in Play Console. Live listing today:
-title = "DocsApp – Document Scanner OCR" (set at record creation,
-byte-matches this file); short/full descriptions EMPTY; no images.
-Fix: in Play Console → Users and permissions → grant
-playstore-deploy@ "Manage store presence" for DocsApp (or account-wide),
-then re-run the apply — the staged edit 01883385313639931031 can be
-committed as-is, or restage from this file.
-
+STATUS 2026-12-29 (21:36 PT, verified by Publisher API):
+SA "Manage store presence" grant made in Play Console ~21:20 PT
+(account-level, includes DocsApp) — but NOT yet API-active. Three
+atomic restage+commit attempts (21:27 / 21:29 / 21:36 PT), each:
+edits.insert 200, listings.update en-US 200, all 8 image uploads 200
+(icon, feature graphic, phone screenshots 1-6 in bundle order),
+edits.commit -> 403 PERMISSION_DENIED "The caller does not have
+permission". Isolation: an empty edit commits 200 with the same SA,
+and a text-only listing edit also 403s — the block is specifically
+store-presence-via-API, i.e. grant propagation (WeatherApp precedent:
+the same grant took >24h to become API-active). Note: a 403-failed
+commit DELETES the edit, so every retry must restage from this file
+first (script does insert -> update -> 8 uploads -> commit in one
+pass; ~25 s). Last staged edit 08592563254000081340 was consumed by
+its failed commit. Live listing still: title only (set at record
+creation, byte-matches this file); short/full descriptions EMPTY; no
+images. Retry the restage+commit after the grant propagates; verify
+by fresh-edit readback.
 ## Title (30 chars max)
 
 DocsApp – Document Scanner OCR
