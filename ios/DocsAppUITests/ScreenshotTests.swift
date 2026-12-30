@@ -56,10 +56,10 @@ final class ScreenshotTests: XCTestCase {
         waitFor(field)
         field.tap()
         field.typeText("Costco")
-        // The controls line always reflects the filter result, even
+        // The Library header always reflects the filter result, even
         // when the matching cell sits below the keyboard / outside
         // the lazy grid's realized area: 2 library docs -> 1 match.
-        waitFor(app.staticTexts["1 docs"])
+        waitFor(app.staticTexts["Library (1)"])
         // The invoice must be filtered OUT of the realized hierarchy
         // of names: search again for a term only the receipt has and
         // confirm the count stays 1 (already), then snap.

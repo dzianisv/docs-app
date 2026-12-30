@@ -50,8 +50,9 @@ struct NeedsReviewCard: View {
                             ForEach(Categories.all, id: \.self) { Text($0).tag($0) }
                         }
                     } label: {
-                        Text("Category: \(category) ▾")
+                        Text("\(category) ▾")
                             .font(Hand.font(15)).foregroundStyle(.black)
+                            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     }
                     .onChange(of: category) { newValue in
                         var updated = item

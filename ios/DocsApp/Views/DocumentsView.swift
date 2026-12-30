@@ -139,16 +139,15 @@ struct DocumentsView: View {
     }
 
     private var controlsLine: some View {
-        HStack(spacing: 10) {
-            Text("\(filteredAccepted.count) docs")
-                .font(Hand.font(15))
-                .foregroundStyle(Hand.faint)
+        HStack(spacing: 9) {
             Menu {
                 Picker("Sort", selection: $sort) {
                     ForEach(SortMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
             } label: {
-                Text("Sort: \(sort.rawValue) ▾").font(Hand.font(16)).foregroundStyle(.black)
+                Text("Sort: \(sort.rawValue) ▾")
+                    .font(Hand.font(15)).foregroundStyle(.black)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
             }
             .accessibilityIdentifier("sort-menu")
             Menu {
@@ -157,7 +156,9 @@ struct DocumentsView: View {
                     ForEach(Categories.all, id: \.self) { Text($0).tag($0) }
                 }
             } label: {
-                Text("Category: \(categoryFilter) ▾").font(Hand.font(16)).foregroundStyle(.black)
+                Text("Category: \(categoryFilter) ▾")
+                    .font(Hand.font(15)).foregroundStyle(.black)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
             }
             .accessibilityIdentifier("category-menu")
             Spacer()
@@ -167,11 +168,12 @@ struct DocumentsView: View {
             }
             .accessibilityIdentifier("layout-toggle")
             Button { showImporter = true } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Image(systemName: "photo.on.rectangle.angled")
                     Text("Import")
                 }
-                .font(Hand.font(16))
+                .font(Hand.font(15))
+                .lineLimit(1)
             }
             .buttonStyle(PenButtonStyle())
             .accessibilityIdentifier("import-button")
@@ -184,11 +186,13 @@ struct DocumentsView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Needs review (\(store.pendingItems.count))")
-                    .font(Hand.font(21))
+                    .font(Hand.font(20))
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 Spacer()
                 if store.pendingItems.contains(where: { $0.confidence >= 0.95 && !$0.couldNotRead }) {
                     Button("Accept all 95%+") { store.acceptAllHighConfidence() }
                         .buttonStyle(MarkerButtonStyle())
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                         .accessibilityIdentifier("accept-all")
                 }
             }
@@ -223,6 +227,8 @@ struct DocumentsView: View {
 
     @ViewBuilder
     private var librarySection: some View {
+        Text("Library (\(filteredAccepted.count))")
+            .font(Hand.font(20))
         if gridMode {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 14) {
                 ForEach(filteredAccepted) { item in
