@@ -249,13 +249,12 @@ class ScreenInventoryTest {
             composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("edit_filename") }
             screenshot(context, "61b-edit-name-from-unreadable")
             composeRule.onNodeWithText("Back").performClick()
-            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("unreadable_name_$unreadableId") }
 
             // ---------- 73 · The strip again, back on Documents home ----------
-            // 60 already showed the strip on the home grid; 73 is
-            // the strip close-up after returning from the list via
-            // its Back button.
-            composeRule.onNodeWithTag("couldnotread_back").performClick()
+            // Back from the full-screen Edit name lands on Documents
+            // home (the list's open state does not survive the edit
+            // screen replacing the whole UI) — the strip is the way
+            // in, and 73 is its close-up.
             composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("couldnotread_strip") }
             screenshot(context, "73-couldnotread-strip")
 

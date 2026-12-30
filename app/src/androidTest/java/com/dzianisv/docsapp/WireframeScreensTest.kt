@@ -38,16 +38,17 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * Wireframe screens 9 + 10 and the review batch action (v0.1.6;
- * v0.1.21: all of it lives on the Documents tab):
- * a high-confidence pending doc is batch-accepted ("Accept all 95%+"),
+ * Wireframe screens 9 + 10 (v0.1.6; v0.1.21: all of it lives on the
+ * Documents tab; v0.1.26: the review gate is gone):
+ * a readable doc seeded as PENDING is filed into the library
+ * AUTOMATICALLY by the launch sweep (no accept action exists),
  * found by Documents search by an OCR term with a match snippet, renamed in the
  * edit-name screen (the filename rebuilds live from the fields), and its
  * OCR text opens from the document view.
  *
- * The pending doc is seeded directly into the Room index with a real file
- * and confidence 1.0 (what a fully-populated proposal carries); everything
- * after the seed is real UI. Screenshots 10–14 join the smoke evidence.
+ * The doc is seeded directly into the Room index with a real file
+ * and confidence 1.0; everything after the seed is real UI.
+ * Screenshots 10–14 join the smoke evidence.
  */
 class WireframeScreensTest {
 
@@ -55,7 +56,7 @@ class WireframeScreensTest {
     val composeRule = createEmptyComposeRule()
 
     @Test
-    fun batchAcceptSearchSnippetEditNameAndDocText() {
+    fun autoFiledSearchSnippetEditNameAndDocText() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.uiAutomation.grantRuntimePermission(
@@ -114,27 +115,21 @@ class WireframeScreensTest {
                 composeRule.onAllNodesWithText("Documents").fetchSemanticsNodes().isNotEmpty()
             }
 
-            // ---- Needs review on Documents: batch accept (wireframe action) ----
+            // ---- Auto-filed on launch (v0.1.26: no review gate) ----
+            // The seeded doc is readable, so the ViewModel's launch
+            // sweep files it into the library with NO user action —
+            // there is no "Accept all" button anywhere any more.
             composeRule.onNodeWithTag("tab_documents").performClick()
+            val library = File(context.filesDir, "library")
             try {
                 composeRule.waitUntil(timeoutMillis = 30_000) {
-                    composeRule.onAllNodesWithTag("accept_all").fetchSemanticsNodes().isNotEmpty()
+                    library.listFiles()?.any { it.name == builtName } == true
                 }
             } catch (e: Throwable) {
                 composeRule.onRoot().printToLog("WIREFRAME")
                 throw e
             }
-            screenshot(context, "10-review-batch")
-            composeRule.onNodeWithTag("accept_all").performClick()
-            // The seeded doc leaves the inbox.
-            composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithTag("pending_name_$docId").fetchSemanticsNodes().isEmpty()
-            }
-            // And the accepted file is in the library under the built name.
-            val library = File(context.filesDir, "library")
-            composeRule.waitUntil(timeoutMillis = 30_000) {
-                library.listFiles()?.any { it.name == builtName } == true
-            }
+            screenshot(context, "10-auto-filed")
 
             // ---- Documents search with snippet (wireframe frame 4) ----
             // Search lives on Documents itself now — no tab switch.
