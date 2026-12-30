@@ -22,7 +22,7 @@ data class DocEntity(
     val amount: String?,
     val desc: String?,
     val ocrText: String,
-    /** PENDING = triage inbox (file in app pending dir); ACCEPTED = in the library. */
+    /** PENDING = could not be read at all (file in app pending dir, waits in the Couldn't read strip for a manual name); ACCEPTED = in the library. Readable docs are filed automatically (v0.1.26) — PENDING is never a review queue. */
     val status: String,
     /** Local pending file path when PENDING; content/file uri string when ACCEPTED. */
     val uriString: String,

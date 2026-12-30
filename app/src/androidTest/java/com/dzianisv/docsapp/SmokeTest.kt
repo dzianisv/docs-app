@@ -32,7 +32,8 @@ import java.io.FileOutputStream
 /**
  * End-to-end smoke test (app-builder skill section 4): launch the app,
  * run the sample receipt through the real OCR -> extractor -> naming
- * pipeline, accept it, and prove it lands in the Documents library with the
+ * pipeline and prove it is filed into the Documents library automatically
+ * (v0.1.26: no accept step) with the
  * output file on disk. Screenshots are saved at every step.
  */
 class SmokeTest {
@@ -51,7 +52,7 @@ class SmokeTest {
         dismissOnboardingIfShown()
 
         // Documents is the default (and only) tab for content now;
-        // the sample flow lives in its Needs review section.
+        // the sample flow lives right on it.
         composeRule.waitUntil(timeoutMillis = 30_000) {
             composeRule.onAllNodesWithText("Documents").fetchSemanticsNodes().isNotEmpty()
         }
@@ -73,15 +74,11 @@ class SmokeTest {
             composeRule.onRoot().printToLog("SMOKETEST")
             throw e
         }
-        screenshot(context, "02-review-proposal")
+        screenshot(context, "02-auto-filed")
         composeRule.onAllNodesWithText("Receipt_", substring = true)[0].assertIsDisplayed()
 
-        // Accept it into the library. Since v0.1.15 the review
-        // section can hold auto-processed proposals from earlier
-        // tests too — take the first composed Accept (pending sorts
-        // newest first, and the sample was just created).
-        composeRule.onAllNodesWithText("Accept")[0].performClick()
-
+        // No accept step (v0.1.26): the pipeline files the document
+        // into the library itself the moment processing finishes.
         // It must show up in the library on Documents (the search and
         // the library live on the same tab now — no navigation).
         composeRule.waitUntil(timeoutMillis = 30_000) {
@@ -109,7 +106,7 @@ class SmokeTest {
         // Receipt_ too).
         // The concrete result row is explorer_item_<id>: resolve our
         // doc's id from the index (newest accepted Receipt_ — the
-        // sample was just accepted; the pattern is AuditFixesTest's).
+        // sample was just auto-filed; the pattern is AuditFixesTest's).
         val idDb = androidx.room.Room.databaseBuilder(
             context, com.dzianisv.docsapp.data.DocDatabase::class.java, "docs.db"
         ).addMigrations(com.dzianisv.docsapp.data.DocDatabase.MIGRATION_2_3)

@@ -241,7 +241,7 @@ fun DocsAppApp(vm: AppViewModel) {
         // The scanner launcher is hoisted here (v0.1.21): the center
         // Scan button must work from ANY tab. A finished scan goes
         // straight into the pipeline — no scan-review screen — and
-        // lands as a proposal in Needs review on Documents. Cancel /
+        // is named and filed into the library automatically. Cancel /
         // non-OK does nothing: no state change, no message.
         val context = LocalContext.current
         val scanLauncher = rememberLauncherForActivityResult(
@@ -308,7 +308,10 @@ fun DocsAppApp(vm: AppViewModel) {
                         selected = tab == 0, onClick = { tab = 0 },
                         icon = {
                             // Wireframes v5, frame 2: the Documents tab
-                            // carries its pending count as a badge.
+                            // carries a badge — since v0.1.26 it counts
+                            // ONLY could-not-read docs (pending is never
+                            // a review queue; readable docs file
+                            // themselves automatically).
                             BadgedBox(badge = {
                                 if (pendingDocs.isNotEmpty()) {
                                     Badge(modifier = Modifier.testTag("documents_badge")) {
@@ -407,12 +410,15 @@ private val IMPORT_MIMES = arrayOf(
 // ---------------- Documents (wireframes v5, frame 2) ----------------
 
 /**
- * THE Documents tab (v0.1.21, wireframes v5): Home + Inbox + Explorer
- * merged into one screen. One search field covers the whole index
- * (Needs review proposals included); below it, the controls row, the
- * Needs review section (proposals are reviewed inline, on cards), and
- * the Library grid/list. Rescans on entry and on every resume — new
- * files appear with no import step.
+ * THE Documents tab (v0.1.21, wireframes v5; v0.1.26 no-review): Home
+ * + Inbox + Explorer merged into one screen. One search field covers
+ * the whole index; below it, the controls row and the Library
+ * grid/list. Processing files documents into the library
+ * automatically — there is NO review/accept step. The only residue is
+ * the "Couldn't read" strip for docs no text could be read from;
+ * tapping it opens their list, and naming one (Edit name screen) files
+ * it. Rescans on entry and on every resume — new files appear with no
+ * import step.
  */
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -475,14 +481,16 @@ fun DocumentsScreen(
     var categoryMenuOpen by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
     var confirmDeleteSelected by remember { mutableStateOf(false) }
+    var longPressConfirmDelete by remember { mutableStateOf(false) }
     var longPressed by remember { mutableStateOf<GridItem?>(null) }
+    var showUnreadable by remember { mutableStateOf(false) }
 
     val searching = query.isNotBlank()
 
-    // Search results: the WHOLE index (pending + accepted), every query
-    // term matched against name / OCR text / fields, plus the category
-    // filter. A pending hit is badged "In review" (the old Explorer hid
-    // those docs entirely).
+    // Search results: the WHOLE index (could-not-read + library),
+    // every query term matched against name / OCR text / fields, plus
+    // the category filter. A could-not-read hit opens the Edit name
+    // screen — naming it files it (v0.1.26).
     val searchResults = remember(indexed, query, categoryFilter) {
         if (!searching) {
             emptyList()
@@ -496,8 +504,8 @@ fun DocumentsScreen(
         }
     }
 
-    // Library: the merged grid items EXCLUDING docs still in Needs
-    // review, then the category filter (unindexed device files have no
+    // Library: the merged grid items EXCLUDING could-not-read docs
+    // (they live behind the strip), then the category filter (unindexed device files have no
     // category — hidden while a filter is set), then the sort.
     val libraryItems = remember(gridItemsList, categoryFilter, sortMode) {
         val base = gridItemsList.filter { item ->
@@ -522,7 +530,7 @@ fun DocumentsScreen(
         when {
             selectionMode -> toggleSelected(item)
             doc != null && doc.status == DocEntity.STATUS_ACCEPTED -> onViewDoc(doc)
-            doc != null -> Unit // pending docs are reviewed inline in Needs review, not opened from the library
+            doc != null -> Unit // could-not-read docs are named from the Couldn't read strip, not opened from the library
             item.found != null -> vm.ingestFound(item.found)
         }
     }
@@ -580,7 +588,29 @@ fun DocumentsScreen(
                 .testTag("search_field")
         )
         LazyColumn(Modifier.weight(1f).testTag("home_grid")) {
-        if (searching) {
+        if (showUnreadable && pending.isNotEmpty()) {
+            // ---- Couldn't read list (v0.1.26) ----
+            // Only docs no text could be read from. Name manually
+            // opens the Edit name screen; saving files the doc.
+            item {
+                androidx.compose.foundation.layout.Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = { showUnreadable = false },
+                        modifier = Modifier.testTag("couldnotread_back")
+                    ) { Text("Back") }
+                    Text(
+                        "Couldn't read (${pending.size})",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+            }
+            items(pending, key = { it.id }) { doc ->
+                UnreadableRow(doc, vm, onEdit)
+            }
+        } else if (searching) {
             item {
                 // Wireframe frame 4: the count line says what was searched.
                 ListItem(
@@ -623,9 +653,6 @@ fun DocumentsScreen(
                                     doc.isoDate, doc.issuer, doc.amount?.let { "$$it" }
                                 ).joinToString(" · ")
                             )
-                            if (doc.status == DocEntity.STATUS_PENDING) {
-                                Text("In review — waiting in Needs review")
-                            }
                             if (snippet != null) {
                                 Text(snippet, modifier = Modifier.testTag("snippet_${doc.id}"))
                             }
@@ -634,10 +661,10 @@ fun DocumentsScreen(
                     modifier = Modifier
                         .clickable {
                             if (doc.status == DocEntity.STATUS_PENDING) {
-                                // Jump back to the review section: clearing
-                                // the query returns to the full Documents
-                                // view with Needs review on top.
-                                query = ""
+                                // A could-not-read hit: name it — the
+                                // Edit name screen is the way in, and
+                                // saving files it (v0.1.26).
+                                onEdit(doc)
                             } else {
                                 onViewDoc(doc)
                             }
@@ -771,54 +798,42 @@ fun DocumentsScreen(
                     }
                 }
             }
-            // ---- Needs review ----
-            // The section exists only while something awaits review or
-            // the queue is running — no placeholder (wireframes v5).
-            if (pending.isNotEmpty() || processing.active || busy) {
+            // ---- Processing line ----
+            // Slim progress while the queue runs (wireframe states
+            // frame) — the only status the Documents tab ever shows;
+            // finished docs simply appear in the Library below.
+            if (processing.active || busy) {
                 item {
-                    androidx.compose.foundation.layout.Row(
-                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Needs review (${pending.size})",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                        // Batch state (wireframe states frame): one tap
-                        // accepts every proposal at least 95% confident.
-                        if (pending.any { it.confidence >= 0.95 }) {
-                            Button(
-                                onClick = { vm.acceptAllHighConfidence() },
-                                modifier = Modifier.testTag("accept_all")
-                            ) { Text("Accept all 95%+") }
-                        }
-                    }
+                    ListItem(
+                        headlineContent = { Text("Reading text\u2026") },
+                        supportingContent = {
+                            Text(
+                                if (processing.active && processing.total > 0) {
+                                    "Processing ${minOf(processing.done + 1, processing.total)} of ${processing.total}" +
+                                        (processing.currentName?.let { " \u2014 $it" } ?: "")
+                                } else {
+                                    "OCR is running on a document. It will appear here when ready."
+                                },
+                                modifier = Modifier.testTag("processing_counts")
+                            )
+                        },
+                        modifier = Modifier.testTag("processing_state")
+                    )
                 }
-                if (busy) {
-                    item {
-                        // Processing state (wireframe states frame): the
-                        // auto-processing queue is working — say how far
-                        // it is and on what, never just spin (v0.1.14).
-                        ListItem(
-                            headlineContent = { Text("Reading text…") },
-                            supportingContent = {
-                                Text(
-                                    if (processing.active && processing.total > 0) {
-                                        "Processing ${minOf(processing.done + 1, processing.total)} of ${processing.total}" +
-                                            (processing.currentName?.let { " — $it" } ?: "")
-                                    } else {
-                                        "OCR is running on a document. It will appear here when ready."
-                                    },
-                                    modifier = Modifier.testTag("processing_counts")
-                                )
-                            },
-                            modifier = Modifier.testTag("processing_state")
-                        )
-                    }
-                }
-                items(pending, key = { it.id }) { doc ->
-                    ReviewCard(doc, vm, onSign, onEdit)
+            }
+            // ---- Couldn't read strip (v0.1.26) ----
+            // The ONLY review residue: docs that could not be read at
+            // all wait here for a manual name. Everything readable was
+            // filed automatically \u2014 there is no approval queue.
+            if (pending.isNotEmpty()) {
+                item {
+                    ListItem(
+                        headlineContent = { Text("Couldn't read (${pending.size})") },
+                        supportingContent = { Text("No text could be read from these \u2014 tap to name them") },
+                        modifier = Modifier
+                            .clickable { showUnreadable = true }
+                            .testTag("couldnotread_strip")
+                    )
                 }
             }
             // ---- Library ----
@@ -933,40 +948,72 @@ fun DocumentsScreen(
         }
     }
     }
-    // Long-press delete (PRD: the grid carries a delete option;
-    // wireframe states frame: delete is always confirmed). An indexed
-    // doc is deleted from the index (+ library copy for accepted);
-    // a pending proposal loses only the copy DocsApp made; an
-    // unprocessed phone file is only removed from the grid — its file
-    // on the phone is never touched.
+    // Long-press menu (v0.1.26): the fast modify path — Rename / fix
+    // category opens the Edit name screen; Delete is always confirmed
+    // (wireframe states frame). An indexed doc is deleted from the
+    // index (+ library copy for accepted); a could-not-read doc loses
+    // only the copy DocsApp made; an unprocessed phone file is only
+    // removed from the grid — its file on the phone is never touched.
     longPressed?.let { item ->
         val doc = item.doc
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { longPressed = null },
-            title = { Text("Delete document?") },
-            text = {
-                Text(
-                    when {
-                        doc != null && doc.status == DocEntity.STATUS_ACCEPTED ->
-                            "Delete ${item.name} from the library and the index? This cannot be undone."
-                        doc != null ->
-                            "Delete ${item.name}? The copy DocsApp made for processing is removed; the original file on your phone stays."
-                        else ->
-                            "Remove ${item.name} from the grid? The file itself stays on your phone — it just stops being listed."
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { longPressed = null; longPressConfirmDelete = false }
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = PaperWhite,
+                border = SketchBorder,
+                modifier = Modifier.testTag("grid_delete_dialog")
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    if (!longPressConfirmDelete) {
+                        Text(
+                            item.name, fontFamily = FontFamily.Monospace, maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                        if (doc != null && doc.status == DocEntity.STATUS_ACCEPTED) {
+                            TextButton(
+                                onClick = { longPressed = null; onEdit(doc) },
+                                modifier = Modifier.testTag("grid_menu_rename")
+                            ) { Text("Rename / fix category") }
+                        }
+                        TextButton(
+                            onClick = { longPressConfirmDelete = true },
+                            modifier = Modifier.testTag("grid_menu_delete")
+                        ) { Text(if (doc != null) "Delete" else "Remove") }
+                        TextButton(
+                            onClick = { longPressed = null },
+                            modifier = Modifier.testTag("grid_menu_cancel")
+                        ) { Text("Cancel") }
+                    } else {
+                        Text("Delete document?", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            when {
+                                doc != null && doc.status == DocEntity.STATUS_ACCEPTED ->
+                                    "Delete ${item.name} from the library and the index? This cannot be undone."
+                                doc != null ->
+                                    "Delete ${item.name}? The copy DocsApp made for processing is removed; the original file on your phone stays."
+                                else ->
+                                    "Remove ${item.name} from the grid? The file itself stays on your phone \u2014 it just stops being listed."
+                            },
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                        TextButton(
+                            onClick = {
+                                longPressed = null
+                                longPressConfirmDelete = false
+                                deleteItem(item)
+                            },
+                            modifier = Modifier.testTag("grid_delete_confirm")
+                        ) { Text(if (doc != null) "Delete" else "Remove") }
+                        TextButton(
+                            onClick = { longPressed = null; longPressConfirmDelete = false },
+                            modifier = Modifier.testTag("grid_menu_cancel")
+                        ) { Text("Cancel") }
                     }
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    longPressed = null
-                    deleteItem(item)
-                }) { Text(if (doc != null) "Delete" else "Remove") }
-            },
-            dismissButton = {
-                TextButton(onClick = { longPressed = null }) { Text("Cancel") }
-            },
-            modifier = Modifier.testTag("grid_delete_dialog")
-        )
+                }
+            }
+        }
     }
     if (confirmDeleteSelected) {
         androidx.compose.material3.AlertDialog(
@@ -995,181 +1042,57 @@ fun DocumentsScreen(
 }
 
 /**
- * One Needs review proposal card (wireframes v5, frame 2): thumbnail +
- * proposed name + honest state text (could-not-read / low-confidence),
- * the category drop-down with its confidence pill, and ONE primary
- * action — Accept. Everything else (Edit name / Sign / Dismiss) lives
- * in the card's ⋯ menu. Each test tag appears exactly once per card.
+ * One Couldn't read row (v0.1.26): a document no text could be read
+ * from and whose file name gave no usable name either. The only
+ * actions are Name manually (opens the Edit name screen — saving
+ * files it into the library), Rescan (run OCR + naming again) and
+ * Delete (confirmed). There is no Accept anywhere: readable docs
+ * never wait for the user at all.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReviewCard(doc: DocEntity, vm: AppViewModel, onSign: (DocEntity) -> Unit, onEdit: (DocEntity) -> Unit) {
-    val thumbnail by produceState<Bitmap?>(initialValue = null, doc.id) {
-        value = withContext(Dispatchers.IO) { AppViewModel.loadThumbnail(doc) }
-    }
-    val unreadable = doc.ocrText.isBlank()
+fun UnreadableRow(doc: DocEntity, vm: AppViewModel, onEdit: (DocEntity) -> Unit) {
     val isImage = doc.filename.substringAfterLast('.', "").lowercase() in
         setOf("jpg", "jpeg", "png", "webp")
     val isPdf = doc.filename.endsWith(".pdf", true)
-    // Low-confidence state (v0.1.12): the OCR read something, but the
-    // pipeline barely trusts it. Say so plainly and offer the same way
-    // out as the could-not-read state, instead of presenting a junk
-    // name as a normal proposal (Den's "Other_Undated_9-59-M-G-M_…").
-    val lowConfidence = !unreadable && doc.confidence < 0.40
     var confirmDelete by remember { mutableStateOf(false) }
-    var menuOpen by remember { mutableStateOf(false) }
-    var categoryExpanded by remember(doc.id) { mutableStateOf(false) }
-    OutlinedCard(
-        border = SketchBorder,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("unreadable_item_${doc.id}")
     ) {
-        Column(Modifier.padding(12.dp)) {
-            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
-                thumbnail?.let {
-                    Image(
-                        it.asImageBitmap(), contentDescription = "Document preview",
-                        modifier = Modifier.size(56.dp), contentScale = ContentScale.Fit
-                    )
-                }
-                Column(Modifier.padding(start = if (thumbnail != null) 12.dp else 0.dp)) {
-                    Text(
-                        doc.filename, fontFamily = FontFamily.Monospace,
-                        maxLines = 2,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("pending_name_${doc.id}")
-                    )
-                    Text(
-                        listOfNotNull(doc.issuer, doc.amount?.let { "$$it" }).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
+        Text(
+            doc.filename, fontFamily = FontFamily.Monospace,
+            maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("unreadable_name_${doc.id}")
+        )
+        Text(
             when {
-                unreadable -> {
-                    // Could-not-read state (wireframe states frame):
-                    // images and PDFs both went through OCR and gave
-                    // nothing — say so and offer Rescan / Name manually
-                    // below. Other files (rare Office types without
-                    // extractable text) are named from the file name.
-                    Text(
-                        when {
-                            isPdf -> "No text found in the first ${com.dzianisv.docsapp.core.Ocr.PDF_PAGE_CAP} pages — it may be handwriting or scanned images."
-                            isImage -> "No text found — photo may be blurry."
-                            else -> "Named from the file name — tap Edit name to adjust."
-                        },
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
-                lowConfidence -> {
-                    Text(
-                        "Low confidence — this name is a guess. Check it, or name it yourself.",
-                        modifier = Modifier.padding(top = 8.dp).testTag("low_confidence_${doc.id}")
-                    )
-                }
-            }
-            // Category picker = ONE drop-down (v0.1.16): a single
-            // selector row shows the current category; the menu lists
-            // the rest. The confidence pill sits beside it.
-            androidx.compose.foundation.layout.Row(
-                Modifier.padding(top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ExposedDropdownMenuBox(
-                    expanded = categoryExpanded,
-                    onExpandedChange = { categoryExpanded = it },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    OutlinedTextField(
-                        value = doc.category,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Category") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
-                            .testTag("category_dropdown_${doc.id}")
-                    )
-                    ExposedDropdownMenu(
-                        expanded = categoryExpanded,
-                        onDismissRequest = { categoryExpanded = false }
-                    ) {
-                        Categories.ALL.forEach { category ->
-                            DropdownMenuItem(
-                                text = { Text(category) },
-                                onClick = {
-                                    vm.setCategory(doc, category)
-                                    categoryExpanded = false
-                                },
-                                modifier = Modifier.testTag("category_option_$category")
-                            )
-                        }
-                    }
-                }
-                if (!unreadable) {
-                    Text(
-                        "${(doc.confidence * 100).toInt()}% sure",
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(start = 8.dp)
-                    )
-                }
-            }
-            if (unreadable || lowConfidence) {
-                androidx.compose.foundation.layout.Row(Modifier.padding(top = 4.dp)) {
-                    TextButton(
-                        onClick = { vm.nameManually(doc) },
-                        modifier = Modifier.testTag("manual_${doc.id}")
-                    ) { Text("Name manually") }
-                    TextButton(
-                        onClick = { vm.reprocess(doc) },
-                        modifier = Modifier.testTag("reprocess_${doc.id}")
-                    ) { Text("Rescan") }
-                }
-            }
-            androidx.compose.foundation.layout.Row(
-                Modifier.padding(top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = { vm.accept(doc) },
-                    modifier = Modifier.weight(1f).testTag("accept_${doc.id}")
-                ) { Text("Accept") }
-                Box {
-                    IconButton(
-                        onClick = { menuOpen = true },
-                        modifier = Modifier.testTag("review_menu_${doc.id}")
-                    ) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Review options")
-                    }
-                    DropdownMenu(
-                        expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Edit name") },
-                            onClick = { menuOpen = false; onEdit(doc) },
-                            modifier = Modifier.testTag("edit_name_${doc.id}")
-                        )
-                        if (isSignable(doc)) {
-                            DropdownMenuItem(
-                                text = { Text("Sign") },
-                                onClick = { menuOpen = false; onSign(doc) },
-                                modifier = Modifier.testTag("sign_${doc.id}")
-                            )
-                        }
-                        androidx.compose.material3.HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Dismiss") },
-                            onClick = { menuOpen = false; confirmDelete = true },
-                            modifier = Modifier.testTag("delete_${doc.id}")
-                        )
-                    }
-                }
-            }
+                isPdf -> "No text found in the first ${com.dzianisv.docsapp.core.Ocr.PDF_PAGE_CAP} pages \u2014 it may be handwriting or scanned images."
+                isImage -> "No text found \u2014 photo may be blurry."
+                else -> "No readable text and no usable file name."
+            },
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+        androidx.compose.foundation.layout.Row(Modifier.padding(top = 4.dp)) {
+            TextButton(
+                onClick = { onEdit(doc) },
+                modifier = Modifier.testTag("unreadable_name_button_${doc.id}")
+            ) { Text("Name manually") }
+            TextButton(
+                onClick = { vm.reprocess(doc) },
+                modifier = Modifier.testTag("unreadable_rescan_${doc.id}")
+            ) { Text("Rescan") }
+            TextButton(
+                onClick = { confirmDelete = true },
+                modifier = Modifier.testTag("unreadable_delete_${doc.id}")
+            ) { Text("Delete") }
         }
     }
     if (confirmDelete) {
-        // Delete confirm (wireframe states frame) — Dismiss drops the
-        // proposal; the original file on the phone stays.
+        // Delete confirm (wireframe states frame) \u2014 the copy
+        // DocsApp made is removed; the original file stays.
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete document?") },
@@ -2041,7 +1964,7 @@ fun DocViewScreen(
                             modifier = Modifier.testTag("view_open")
                         )
                         DropdownMenuItem(
-                            text = { Text("Rename") },
+                            text = { Text("Rename / fix category") },
                             onClick = { menuOpen = false; onEdit() },
                             modifier = Modifier.testTag("view_rename")
                         )

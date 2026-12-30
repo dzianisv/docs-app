@@ -69,15 +69,13 @@ class UpgradePurgeTest {
                 throw e
             }
 
-            // Needs review on Documents: neither the photo nor the
-            // text proposal survives (v0.1.21: there is no separate
-            // review tab and no "empty" placeholder — the section is
-            // simply absent, so the wait is for the Documents screen
-            // itself, via its search field or the batch button).
+            // Documents: neither the photo nor the text row survives
+            // the purge (v0.1.26: there is no review section at all —
+            // the wait is for the Documents screen itself, via its
+            // search field).
             composeRule.onNodeWithTag("tab_documents").performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithTag("search_field").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("accept_all").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("search_field").fetchSemanticsNodes().isNotEmpty()
             }
             // Give the purge (launched from the ViewModel init) time to
             // land if it has not already.

@@ -41,13 +41,13 @@ import kotlin.concurrent.thread
  * local stub, never the live proxy:
  *
  *  Phase 1 (stub healthy): a shared receipt is refined THROUGH the
- *  proxy — the Needs review proposal carries the stub's issuer "StubCorp",
+ *  proxy — the filed document carries the stub's issuer "StubCorp",
  *  which the on-device rule extractor could never produce from this
  *  receipt's text.
  *
  *  Phase 2 (stub answers 403 key_dead — the server-side Gemini key
  *  revoked): another shared receipt is still processed (rules
- *  fallback, proposal appears), and Home shows the non-blocking
+ *  fallback, document filed), and Home shows the non-blocking
  *  "AI naming is unavailable — update DocsApp" prompt on Documents.
  *
  * The proxy URL reaches the app through the launch-intent extra
@@ -146,22 +146,23 @@ class ProxyRefineTest {
                 dismissOnboardingIfShown()
                 composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Documents") }
                 // Data-level proof first (visibility-independent): the
-                // index holds a proposal whose name came from the stub.
+                // index holds a filed document whose name came from
+                // the stub (v0.1.26: processing files it automatically).
                 // The Documents LazyColumn only composes the visible window
                 // and other suite classes leave pending docs behind, so
                 // a plain text wait can miss an item below the fold —
                 // the failure mode of the first version of this test.
-                val refined = awaitPendingDoc(context) {
+                val refined = awaitFiledDoc(context) {
                     it.filename.contains("StubCorp")
                 }
                 assertTrue(
                     "stub proxy was never called (hits=${stub.hits.get()})",
                     stub.hits.get() >= 1
                 )
-                assertTrue("proxy-refined proposal missing from the index", refined != null)
+                assertTrue("proxy-refined document missing from the index", refined != null)
                 composeRule.onNodeWithTag("tab_documents").performClick()
                 swipeSearch("StubCorp", 60_000)
-                screenshot(context, "50-proxy-refined-review")
+                screenshot(context, "50-proxy-refined-filed")
             }
 
             // ---------- Phase 2: key revoked server-side ----------
@@ -173,14 +174,14 @@ class ProxyRefineTest {
             launchWithShare(context, receiptB, stub.baseUrl).use {
                 dismissOnboardingIfShown()
                 composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Documents") }
-                // The doc is still processed on rules (its proposal is
-                // named from the OCR text, not by the dead proxy)…
-                val fallback = awaitPendingDoc(context) {
+                // The doc is still processed on rules (it is named
+                // from the OCR text, not by the dead proxy)…
+                val fallback = awaitFiledDoc(context) {
                     it.ocrText.contains("CORNER STORE", ignoreCase = true) &&
                         it.ocrText.contains("11.24") &&
                         !it.filename.contains("StubCorp")
                 }
-                assertTrue("rules-fallback proposal missing after key death", fallback != null)
+                assertTrue("rules-fallback document missing after key death", fallback != null)
                 composeRule.onNodeWithTag("tab_documents").performClick()
                 swipeSearch("Corner-Store", 60_000)
                 // …and Documents carries the update prompt (it sits at
@@ -207,8 +208,10 @@ class ProxyRefineTest {
     }
 
     /** Poll the index (Room, target context — the AuditFixesTest
-     *  pattern) until a pending doc matches, or the deadline passes. */
-    private fun awaitPendingDoc(
+     *  pattern) until a filed (accepted) doc matches, or the deadline
+     *  passes. Since v0.1.26 processed docs are filed automatically —
+     *  nothing readable ever sits in pending. */
+    private fun awaitFiledDoc(
         context: Context,
         timeoutMillis: Long = 120_000,
         match: (com.dzianisv.docsapp.data.DocEntity) -> Boolean
@@ -220,10 +223,10 @@ class ProxyRefineTest {
         try {
             val deadline = System.currentTimeMillis() + timeoutMillis
             while (System.currentTimeMillis() < deadline) {
-                val pending = kotlinx.coroutines.runBlocking {
-                    db.dao().pending().first()
+                val filed = kotlinx.coroutines.runBlocking {
+                    db.dao().accepted().first()
                 }
-                pending.firstOrNull(match)?.let { return it }
+                filed.firstOrNull(match)?.let { return it }
                 Thread.sleep(2_000)
             }
             return null

@@ -68,16 +68,18 @@ class GibberishNameTest {
         ActivityScenario.launch<MainActivity>(share).use {
             dismissOnboardingIfShown()
 
-            // Find OUR proposal in the index by its OCR text (other
-            // suite classes may leave their own pending docs behind).
+            // Find OUR document in the index by its OCR text (other
+            // suite classes may leave their own docs behind). Since
+            // v0.1.26 the pipeline files it automatically — it lands
+            // in the accepted index, never in a review queue.
             val db = Room.databaseBuilder(context, DocDatabase::class.java, "docs.db")
                 .addMigrations(DocDatabase.MIGRATION_2_3)
                 .fallbackToDestructiveMigration(true).build()
             var ours: DocEntity? = null
             val deadline = System.currentTimeMillis() + 120_000
             while (System.currentTimeMillis() < deadline && ours == null) {
-                val pending = runBlocking { db.dao().pending().first() }
-                ours = pending.firstOrNull {
+                val accepted = runBlocking { db.dao().accepted().first() }
+                ours = accepted.firstOrNull {
                     it.ocrText.contains("Meimihhckhmhehtp", ignoreCase = true) ||
                         it.ocrText.contains("MAMH9CTMEAHKAJD", ignoreCase = true) ||
                         it.ocrText.contains("qwertz", ignoreCase = true)
@@ -106,9 +108,8 @@ class GibberishNameTest {
                 tokens.all { it.length <= 16 }
             )
 
-            // Needs review on Documents shows the clean name (and, at
-            // this confidence, the guess state) — screenshot it for
-            // the release page.
+            // The Documents library shows the clean name — screenshot
+            // it for the release page.
             composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Documents") }
             composeRule.onNodeWithTag("tab_documents").performClick()
             composeRule.waitUntil(timeoutMillis = 60_000) {

@@ -47,29 +47,37 @@ import java.io.FileOutputStream
  * One read-only walk over seeded data, in tab order (v0.1.21,
  * wireframes v5 — two tabs, Documents and Settings, plus the Scan
  * action):
- *   60 Documents home · 61 review-card category drop-down on Documents
- *   (61b: menu open) · 62 Documents search · 63–66 Settings in scroll
- *   steps (documents/index, then the DocsApp AI service switch and the
- *   library folder — and proof the Gemini key field is gone) · 67 Doc
- *   view · 67b Doc view menu · 68 Edit name (drop-down) · 69 Signature
- *   pad · 70 Place signature · 71 a scan landing in Needs review (via
- *   AppViewModel.ingestScannedPages — no scan-review screen exists any
- *   more) · 72 Doc view filters (B&W applied, then Original restored) ·
- *   73 the could-not-read review state (captured while passing through
- *   Documents).
+ *   60 Documents home (library grid + the "Couldn't read" strip) ·
+ *   61 the couldn't-read list, opened by tapping the strip (61b:
+ *   Edit name opened from that list's Name manually button, left
+ *   via Back — NOT saved) · 62 Documents search · 63–66 Settings in
+ *   scroll steps (documents/index, then the DocsApp AI service
+ *   switch and the library folder — and proof the Gemini key field
+ *   is gone) · 67 Doc view · 67b Doc view menu · 68 Edit name
+ *   (drop-down) · 69 Signature pad · 70 Place signature · 71 a scan
+ *   landing in the LIBRARY (via AppViewModel.ingestScannedPages —
+ *   scan ingest files automatically, v0.1.26) · 72 Doc view filters
+ *   (B&W applied, then Original restored) · 73 the "Couldn't read"
+ *   strip on Documents home, captured after returning from the
+ *   list via its Back button.
  *
- * The walk never accepts, deletes, renames or saves a signature
- * (the pad is left via Cancel) — other classes share this install
- * and SmokeTest's sample-first review assumption must survive.
- * v0.1.23: the seeds now carry current-time createdAt values, so
- * they sort FIRST among pre-existing docs (the old tiny values —
+ * v0.1.26: there is no review queue any more. The readable seed is
+ * seeded PENDING on purpose — the app's launch sweep files it into
+ * the library on its own (the walk treats it as a library doc,
+ * seedAuto). The unreadable seed (blank OCR, no name signal) is
+ * the only one that stays PENDING, behind the strip. The walk
+ * itself never deletes, renames or saves a signature (the pad is
+ * left via Cancel) — other classes share this install and
+ * SmokeTest's assumptions about it must survive.
+ * v0.1.23: the seeds carry current-time createdAt values, so they
+ * sort FIRST among pre-existing docs (the old tiny values —
  * 3_000/2_000/2_500 — sorted them LAST, behind ~10 leftover cards
- * from earlier classes, and the 90 s scroll hunt for the pending
- * seed's category drop-down never reliably reached it). Anything
- * later tests create is newer still, so their first-pending
+ * from earlier classes, and scroll hunts never reliably reached
+ * them). Anything later tests create is newer still, so their
  * assumptions are untouched. Every seeded item is still reached
- * with an explicit UiDevice scroll loop (the AutoPipeline/
- * AuditFixes lesson: compose touch swipes do not move these lists).
+ * with an explicit UiDevice scroll loop where position matters
+ * (the AutoPipeline/AuditFixes lesson: compose touch swipes do
+ * not move these lists).
  *
  * The scan step uses the same public entry the hoisted Scan button
  * uses (AppViewModel.ingestScannedPages) with a generated page image —
@@ -91,8 +99,11 @@ class ScreenInventoryTest {
 
         // ---------- Seed files ----------
         val pendingDir = File(context.filesDir, "pending").apply { mkdirs() }
-        val pendingFile = File(pendingDir, "inventory-receipt.png")
-        drawPage(pendingFile, 600, 800, listOf("INVENTORY MART", "RECEIPT", "PENS 6.25", "TOTAL \$18.25", "THANK YOU"))
+        // The readable seed's file sits in the pending dir because
+        // the seed is inserted as PENDING — the launch sweep copies
+        // it into the library dir when it files the doc (v0.1.26).
+        val autoFile = File(pendingDir, "inventory-receipt.png")
+        drawPage(autoFile, 600, 800, listOf("INVENTORY MART", "RECEIPT", "PENS 6.25", "TOTAL \$18.25", "THANK YOU"))
         val libraryDir = File(context.filesDir, "library").apply { mkdirs() }
         val acceptedName = "Invoice_2026-12-05_Acme-Consulting_450-00_InventoryTest.png"
         val acceptedFile = File(libraryDir, acceptedName)
@@ -111,7 +122,10 @@ class ScreenInventoryTest {
         // these seeds, so they still sort ahead of them.
         val now = System.currentTimeMillis()
         val ids = runBlocking {
-            val pendingId = db.dao().insert(
+            // seedAuto: readable, seeded PENDING — the v0.1.26 launch
+            // sweep files it into the library (ACCEPTED) with no user
+            // action, so the walk treats it as a library doc.
+            val seedAutoId = db.dao().insert(
                 DocEntity(
                     filename = "Receipt_2026-12-06_Inventory-Mart_18-25_InventoryTest.png",
                     category = "Receipt",
@@ -121,8 +135,8 @@ class ScreenInventoryTest {
                     desc = "InventoryTest",
                     ocrText = "INVENTORY MART RECEIPT PENS 6.25 TOTAL \$18.25 THANK YOU",
                     status = DocEntity.STATUS_PENDING,
-                    uriString = pendingFile.absolutePath,
-                    localPath = pendingFile.absolutePath,
+                    uriString = autoFile.absolutePath,
+                    localPath = autoFile.absolutePath,
                     sha256 = "inventory-pending-0001",
                     confidence = 0.92,
                     source = DocEntity.SOURCE_IMPORT,
@@ -155,31 +169,66 @@ class ScreenInventoryTest {
                     issuer = null,
                     amount = null,
                     desc = null,
-                    // Blank OCR = the could-not-read state (wireframe
-                    // screen 11): "No text found" + Rescan / Name
-                    // manually. Captured by this walk itself — the
-                    // AuditFixes capture of the same state did not
+                    // Blank OCR + no name signal = the could-not-read
+                    // state (wireframe screen 11): the ONLY shape that
+                    // stays PENDING in v0.1.26, behind the "Couldn't
+                    // read" strip — "No text found" + Name manually /
+                    // Rescan / Delete. Captured by this walk itself —
+                    // the AuditFixes capture of the same state did not
                     // survive the MediaStore export in run 52691423344.
                     ocrText = "",
                     status = DocEntity.STATUS_PENDING,
-                    uriString = pendingFile.absolutePath,
-                    localPath = pendingFile.absolutePath,
+                    uriString = autoFile.absolutePath,
+                    localPath = autoFile.absolutePath,
                     sha256 = "inventory-unreadable-0003",
                     confidence = 0.0,
                     source = DocEntity.SOURCE_IMPORT,
                     createdAt = now - 1
                 )
             )
-            Triple(pendingId, acceptedId, unreadableId)
+            Triple(seedAutoId, acceptedId, unreadableId)
         }
         db.close()
-        val (pendingId, acceptedId, unreadableId) = ids
+        val (seedAutoId, acceptedId, unreadableId) = ids
+
+        // Fresh-DB id reads (a second Room instance per call,
+        // closed) — the launch sweep runs in the app's own
+        // ViewModel, so the walk polls the index for its effect.
+        fun acceptedIds(): Set<Long> {
+            val freshDb = Room.databaseBuilder(context, DocDatabase::class.java, "docs.db")
+                .addMigrations(DocDatabase.MIGRATION_2_3)
+                .fallbackToDestructiveMigration(true).build()
+            try {
+                return runBlocking { freshDb.dao().accepted().first().map { it.id }.toSet() }
+            } finally {
+                freshDb.close()
+            }
+        }
+        fun pendingIds(): Set<Long> {
+            val freshDb = Room.databaseBuilder(context, DocDatabase::class.java, "docs.db")
+                .addMigrations(DocDatabase.MIGRATION_2_3)
+                .fallbackToDestructiveMigration(true).build()
+            try {
+                return runBlocking { freshDb.dao().pending().first().map { it.id }.toSet() }
+            } finally {
+                freshDb.close()
+            }
+        }
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             dismissOnboardingIfShown()
             composeRule.waitUntil(timeoutMillis = 30_000) { textExists("Documents") }
 
             // ---------- 60 · Documents home ----------
+            // v0.1.26: wait for the launch sweep first — seedAuto
+            // must already be a library (ACCEPTED) doc and the
+            // unreadable seed must be the one left PENDING, so the
+            // home shot shows the settled state: library grid +
+            // the "Couldn't read" strip.
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                seedAutoId in acceptedIds() && unreadableId in pendingIds()
+            }
+            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("couldnotread_strip") }
             composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("home_count") }
             // Let any launch-time processing row settle (best effort).
             try {
@@ -187,25 +236,28 @@ class ScreenInventoryTest {
             } catch (e: Throwable) { /* the counts shot is still valid */ }
             screenshot(context, "60-documents-home")
 
-            // ---------- 61 · Review card category drop-down (on Documents) ----------
-            scrollUntilTag("category_dropdown_$pendingId", device, 90_000)
-            try {
-                composeRule.onNodeWithTag("category_dropdown_$pendingId").performScrollTo()
-            } catch (e: Throwable) { /* already in view */ }
-            scrollUntilTag("pending_name_$pendingId", device, 30_000)
-            screenshot(context, "61-review-dropdown")
-            // Open the drop-down menu itself — proof it is a drop-down.
-            composeRule.onNodeWithTag("category_dropdown_$pendingId").performClick()
-            composeRule.waitUntil(timeoutMillis = 15_000) { tagExists("category_option_Invoice") }
-            screenshot(context, "61b-review-dropdown-open")
-            device.pressBack()
+            // ---------- 61 · Couldn't-read list (strip tapped) ----------
+            composeRule.onNodeWithTag("couldnotread_strip").performClick()
+            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("unreadable_name_$unreadableId") }
+            screenshot(context, "61-couldnotread-list")
 
-            // ---------- 73 · Could-not-read state (Needs review, on Documents) ----------
-            scrollUntilTag("reprocess_$unreadableId", device, 60_000)
-            try {
-                composeRule.onNodeWithTag("reprocess_$unreadableId").performScrollTo()
-            } catch (e: Throwable) { /* already in view */ }
-            screenshot(context, "73-could-not-read")
+            // ---------- 61b · Edit name from the row's Name manually ----------
+            // Opens the Edit name screen; the walk leaves via Back
+            // and does NOT save (saving would file the doc into the
+            // library under the edited name).
+            composeRule.onNodeWithTag("unreadable_name_button_$unreadableId").performClick()
+            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("edit_filename") }
+            screenshot(context, "61b-edit-name-from-unreadable")
+            composeRule.onNodeWithText("Back").performClick()
+            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("unreadable_name_$unreadableId") }
+
+            // ---------- 73 · The strip again, back on Documents home ----------
+            // 60 already showed the strip on the home grid; 73 is
+            // the strip close-up after returning from the list via
+            // its Back button.
+            composeRule.onNodeWithTag("couldnotread_back").performClick()
+            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("couldnotread_strip") }
+            screenshot(context, "73-couldnotread-strip")
 
             // ---------- 62 · Documents search ----------
             composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("search_field") }
@@ -317,36 +369,28 @@ class ScreenInventoryTest {
                 }
             }
 
-            // ---------- 71 · Scan lands in Needs review (no review screen) ----------
-            // v0.1.21 (wireframes v5): the scanner's pages go straight
-            // into the pipeline via AppViewModel.ingestScannedPages —
-            // the GMS scanner round-trip itself is not emulator-provable,
-            // so the walk calls the same entry the hoisted Scan button
-            // uses and proves the proposal count grows.
+            // ---------- 71 · Scan lands in the LIBRARY ----------
+            // v0.1.26: the scanner's pages go straight into the
+            // pipeline via AppViewModel.ingestScannedPages and are
+            // filed automatically when readable ("Scan saved — named
+            // and filed in the library") — the GMS scanner round-trip
+            // itself is not emulator-provable, so the walk calls the
+            // same entry the hoisted Scan button uses and proves the
+            // ACCEPTED (library) count grows.
             composeRule.onNodeWithTag("tab_documents").performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("search_field") }
-            fun pendingCount(): Int {
-                val freshDb = Room.databaseBuilder(context, DocDatabase::class.java, "docs.db")
-                    .addMigrations(DocDatabase.MIGRATION_2_3)
-                    .fallbackToDestructiveMigration(true).build()
-                try {
-                    return runBlocking { freshDb.dao().pending().first().size }
-                } finally {
-                    freshDb.close()
-                }
-            }
-            val pendingBefore = pendingCount()
+            val acceptedBefore = acceptedIds().size
             scenario.onActivity { activity ->
                 val vm = ViewModelProvider(activity)[AppViewModel::class.java]
                 vm.ingestScannedPages(listOf(Uri.fromFile(scanFile)))
             }
             try {
-                composeRule.waitUntil(timeoutMillis = 60_000) { pendingCount() > pendingBefore }
+                composeRule.waitUntil(timeoutMillis = 60_000) { acceptedIds().size > acceptedBefore }
             } catch (e: Throwable) {
                 composeRule.onRoot().printToLog("INVENTORY")
-                throw AssertionError("scanned page never landed in Needs review", e)
+                throw AssertionError("scanned page never landed in the library", e)
             }
-            screenshot(context, "71-scan-in-review")
+            screenshot(context, "71-scan-in-library")
 
             // ---------- 72 · Doc view filters (Original / Grayscale / B&W) ----------
             composeRule.onNodeWithTag("search_field").performClick()
@@ -389,10 +433,10 @@ class ScreenInventoryTest {
      * OS-level swipe loop until a tag is composed (AutoPipeline pattern).
      *
      * Bidirectional since the v0.1.18 tag run: every suite seeds this
-     * shared Documents review section with synthetic createdAt values, so the target can
+     * shared Documents screen with synthetic createdAt values, so the target can
      * sit ABOVE the landing point as well as below it, and the old
      * one-direction loop walked straight past it (run 52693249907:
-     * category_dropdown_10 never composed in 90 s while its neighbours
+     * unreadable_name_10 never composed in 90 s while its neighbours
      * sat in the final tree dump). Phase 1 walks down with gentle
      * swipes (more steps = less fling overshoot); halfway through the
      * budget phase 2 walks back up.
@@ -444,9 +488,9 @@ class ScreenInventoryTest {
 
     private fun tagExists(tag: String): Boolean = try {
         // UNMERGED tree: ListItem merges its descendants, so tags on
-        // children of a ListItem (pending_name_*, the Settings AI
+        // children of a ListItem (unreadable_name_*, the Settings AI
         // switch, …) exist ONLY here — the merged-tree check timed
-        // out on pending_name in run 52691423344 (the WireframeScreens
+        // out on such a tag in run 52691423344 (the WireframeScreens
         // search_count lesson, v0.1.13).
         composeRule.onAllNodesWithTag(tag, useUnmergedTree = true)
             .fetchSemanticsNodes().isNotEmpty()

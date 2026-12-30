@@ -20,11 +20,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.printToLog
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import com.dzianisv.docsapp.data.DocDatabase
 import com.dzianisv.docsapp.ui.MainActivity
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -154,10 +158,10 @@ class AcceptanceGridTest {
 
         // The grid must now list the seeded documents — no import tap.
         // v0.1.14: auto-processing starts immediately, so the document
-        // first appears under its file name ("New"), then as its
-        // classification proposal once the queue has read it. Either
-        // form proves the listing; the Needs review check below proves
-        // the processing.
+        // first appears under its file name ("New"), then under its
+        // built name once the queue has read it and auto-filed it into
+        // the library (v0.1.26: no review gate). Either form proves
+        // the listing; the library check below proves the processing.
         try {
             composeRule.waitUntil(timeoutMillis = 60_000) {
                 textExists("SeedContract.pdf") || textExists("Contract_")
@@ -206,20 +210,34 @@ class AcceptanceGridTest {
         screenshot(context, "00e-home-list-view")
         composeRule.onNodeWithTag("home_view_grid").performClick()
 
-        // Auto-processing (v0.1.14): without tapping the document, the
-        // queue must OCR + classify it and land the proposal in Needs
-        // review on Documents (the same tab — no navigation). The
-        // proposed name is built from the page text
-        // ("SEED CONTRACT / Agreement 42") — "Contract_" is its prefix.
+        // Auto-processing (v0.1.14, auto-filing since v0.1.26):
+        // without tapping the document, the queue must OCR + classify
+        // it and file it straight into the library on Documents (the
+        // same tab — no navigation, no review step). The built name
+        // comes from the page text ("SEED CONTRACT / Agreement 42") —
+        // "Contract_" is its prefix, and it appears as a library row.
         try {
             composeRule.waitUntil(timeoutMillis = 90_000) {
                 textExists("Contract_")
             }
         } catch (e: Throwable) {
             composeRule.onRoot().printToLog("ACCEPTANCE")
-            throw AssertionError("seeded document was not auto-processed into Needs review", e)
+            throw AssertionError("seeded document was not auto-processed into the library", e)
         }
-        screenshot(context, "00g-inbox-auto-processed")
+        // DB ground truth: the row is ACCEPTED under its built name.
+        val accDb = Room.databaseBuilder(context, DocDatabase::class.java, "docs.db")
+            .addMigrations(DocDatabase.MIGRATION_2_3)
+            .fallbackToDestructiveMigration(true).build()
+        val acceptedNames = try {
+            runBlocking { accDb.dao().accepted().first().map { it.filename } }
+        } finally {
+            accDb.close()
+        }
+        assertTrue(
+            "seeded document must be ACCEPTED in the DB, got $acceptedNames",
+            acceptedNames.any { it.startsWith("Contract_") }
+        )
+        screenshot(context, "00g-library-auto-filed")
 
         // Settings carries the last scan result line: "N documents" —
         // the documents-only behaviour is stated, not silent (v0.1.7).

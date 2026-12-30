@@ -23,10 +23,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToLog
+import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import com.dzianisv.docsapp.data.DocDatabase
 import com.dzianisv.docsapp.ui.MainActivity
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,10 +56,11 @@ import java.util.zip.ZipOutputStream
  *      never extracted at all).
  *
  * Expected, with zero per-doc taps: the background queue processes all
- * three, Needs review on Documents holds their classification
- * proposals, and Documents search for "ZephyrClause" returns the PDF
- * with a snippet — while it is still sitting in Needs review,
- * unaccepted.
+ * three and AUTO-FILES them (v0.1.26: there is no review gate — a
+ * readable document is ACCEPTED into the library as soon as OCR +
+ * naming finish), and Documents search for "ZephyrClause" returns the
+ * PDF with a snippet; tapping the hit opens the Doc view, because the
+ * doc is a library doc now.
  */
 class AutoPipelineTest {
 
@@ -99,12 +104,12 @@ class AutoPipelineTest {
                 textExists("Documents")
             }
 
-            // ---- Needs review on Documents: all three proposals ----
+            // ---- Library on Documents: all three auto-filed docs ----
             composeRule.onNodeWithTag("tab_documents").performClick()
-            // The proposals sit in a LazyColumn: only the composed
+            // The library rows sit in a LazyColumn: only the composed
             // window exists in the semantics tree, and compose
             // touch-injection swipes did not move this list in run
-            // 52672006532 (all three proposals were in the DB within
+            // 52672006532 (all three docs were in the DB within
             // 16 s; the wait still timed out). Use OS-level UiDevice
             // swipes in an explicit loop — the mechanism
             // AuditFixesTest documented as working — checking for all
@@ -113,7 +118,7 @@ class AutoPipelineTest {
             val wanted = listOf("Contract_", "Invoice_", "Corner-Store")
             val foundNames = mutableSetOf<String>()
             val deadline = System.currentTimeMillis() + 180_000
-            // Bidirectional cycles: proposals land over time and sort
+            // Bidirectional cycles: docs land over time and sort
             // newest-first, so the last-processed one (the .docx)
             // sits at the TOP — a down-only loop scrolled past it in
             // run 52674625092 and never came back. Each cycle returns
@@ -139,9 +144,22 @@ class AutoPipelineTest {
             }
             if (foundNames.size < wanted.size) {
                 composeRule.onRoot().printToLog("PIPELINE")
-                throw AssertionError("auto-processing proposals missing in Needs review: ${wanted - foundNames}")
+                throw AssertionError("auto-processed docs missing in library: ${wanted - foundNames}")
             }
-            screenshot(context, "40-pipeline-review")
+
+            // ---- DB ground truth: all three rows are ACCEPTED ----
+            var acceptedNames = emptyList<String>()
+            val dbDeadline = System.currentTimeMillis() + 60_000
+            while (System.currentTimeMillis() < dbDeadline) {
+                acceptedNames = acceptedDocs(context).map { it.second }
+                if (wanted.all { w -> acceptedNames.any { it.contains(w) } }) break
+                Thread.sleep(1_000)
+            }
+            assertTrue(
+                "auto-filed docs must be ACCEPTED in the DB, got $acceptedNames",
+                wanted.all { w -> acceptedNames.any { it.contains(w) } }
+            )
+            screenshot(context, "40-pipeline-library")
 
             // ---- Documents library: the documents, processed ----
             composeRule.waitUntil(timeoutMillis = 30_000) {
@@ -152,8 +170,8 @@ class AutoPipelineTest {
             screenshot(context, "41-pipeline-grid")
 
             // ---- Documents search: the inside-PDF word finds the PDF,
-            // with a snippet, while the doc is still an unaccepted
-            // proposal (search lives on Documents — no tab switch) ----
+            // with a snippet; the doc is an accepted library doc now
+            // (search lives on Documents — no tab switch) ----
             composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("search_field") }
             composeRule.onNodeWithTag("search_field").performClick()
             composeRule.onNodeWithTag("search_field").performTextInput("ZephyrClause")
@@ -173,6 +191,17 @@ class AutoPipelineTest {
             }
             screenshot(context, "42-pipeline-search-hit")
 
+            // The hit is a library doc: tapping it opens the Doc view
+            // (v0.1.26 — an ACCEPTED hit goes to the Doc view; only a
+            // couldn't-read PENDING hit opens Edit name).
+            val contractId = acceptedDocs(context)
+                .firstOrNull { it.second.startsWith("Contract_") }?.first
+            assertTrue("contract must be ACCEPTED in the DB", contractId != null)
+            composeRule.onNodeWithTag("explorer_item_$contractId").performClick()
+            composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("view_sign") }
+            screenshot(context, "42b-pipeline-doc-view")
+            composeRule.onNodeWithText("Back").performClick()
+
             // ---- Settings: the pipeline counts are stated, not silent ----
             composeRule.onNodeWithText("Settings").performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) { tagExists("settings_pipeline_counts") }
@@ -182,6 +211,18 @@ class AutoPipelineTest {
                     .fetchSemanticsNodes().isNotEmpty()
             )
             screenshot(context, "43-pipeline-settings")
+        }
+    }
+
+    /** (id, filename) pairs of the ACCEPTED (library) rows, read straight from Room. */
+    private fun acceptedDocs(context: Context): List<Pair<Long, String>> {
+        val db = Room.databaseBuilder(context, DocDatabase::class.java, "docs.db")
+            .addMigrations(DocDatabase.MIGRATION_2_3)
+            .fallbackToDestructiveMigration(true).build()
+        return try {
+            runBlocking { db.dao().accepted().first().map { it.id to it.filename } }
+        } finally {
+            db.close()
         }
     }
 

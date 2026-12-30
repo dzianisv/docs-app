@@ -574,7 +574,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             seed = sha
         )
         android.util.Log.i("DocsAppPipeline", "proposed=$proposed category=${extracted.category} issuer=${extracted.issuer} amount=${extracted.amount} date=${extracted.isoDate}")
-        dao.insert(
+        val newId = dao.insert(
             DocEntity(
                 filename = proposed,
                 category = extracted.category,
@@ -591,7 +591,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 source = source
             )
         )
+        // Auto-accept (v0.1.26, Den's order): there is no review step.
+        // A readable document is filed into the library under its
+        // proposed name the moment processing finishes; fixing a name
+        // afterwards is an on-demand edit from the document view. The
+        // ONLY docs that stay pending are the ones that could not be
+        // read at all — no OCR text and no usable name signal — they
+        // wait in the "Couldn't read" strip for a manual name.
+        val inserted = dao.get(newId)
+        if (inserted != null && !couldNotRead(extracted, ocrText)) {
+            try {
+                acceptInternal(inserted)
+            } catch (e: Exception) {
+                // Filing failed (storage): the doc stays pending and
+                // surfaces in the Couldn't read strip instead of
+                // vanishing — it can be named from there.
+                android.util.Log.e("DocsAppPipeline", "auto-file failed for $proposed", e)
+            }
+        }
     }
+
+    /**
+     * Could-not-read test (v0.1.26): nothing was read (no OCR text) and
+     * no usable name signal survived the gates — the fallback desc
+     * "Document" is the marker that even the file name gave nothing.
+     */
+    private fun couldNotRead(
+        extracted: com.dzianisv.docsapp.core.ExtractedDoc,
+        ocrText: String
+    ): Boolean =
+        ocrText.isBlank() &&
+            extracted.issuer == null && extracted.amount == null &&
+            extracted.isoDate == null &&
+            (extracted.desc == null || extracted.desc == "Document")
 
     /** "Could not read" state, Rescan action: run OCR + naming on the pending file again. */
     fun reprocess(doc: DocEntity) {
@@ -614,27 +646,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** "Could not read" state, Name manually action: park the doc under Other with an editable placeholder name. */
-    fun nameManually(doc: DocEntity) {
-        viewModelScope.launch {
-            val ext = doc.filename.substringAfterLast('.', "pdf")
-            val renamed = FilenameBuilder.build(
-                "Other", doc.isoDate, doc.issuer, doc.amount, "Manual-name", ext, seed = doc.sha256
-            )
-            dao.update(doc.copy(category = "Other", filename = renamed, desc = "Manual-name"))
-        }
-    }
-
-    fun setCategory(doc: DocEntity, category: String) {
-        viewModelScope.launch {
-            val ext = doc.filename.substringAfterLast('.', "pdf")
-            val renamed = FilenameBuilder.build(
-                category, doc.isoDate, doc.issuer, doc.amount, doc.desc, ext, seed = doc.sha256
-            )
-            dao.update(doc.copy(category = category, filename = renamed))
-        }
-    }
-
     fun deletePending(doc: DocEntity) {
         viewModelScope.launch {
             doc.localPath?.let { withContext(Dispatchers.IO) { File(it).delete() } }
@@ -642,21 +653,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun accept(doc: DocEntity) {
-        viewModelScope.launch {
-            _busy.value = true
-            try {
-                val finalName = acceptInternal(doc)
-                _message.value = "Saved as $finalName"
-            } catch (e: Exception) {
-                _message.value = "Accept failed: ${e.message}"
-            } finally {
-                _busy.value = false
-            }
-        }
-    }
-
-    /** Shared accept core (single accept + batch): copy into the library under a collision-free built name, mark accepted, return the final name. */
+    /** Auto-file core (v0.1.26): copy into the library under a collision-free built name, mark accepted, return the final name. Called by the pipeline itself — there is no user accept step. */
     private suspend fun acceptInternal(doc: DocEntity): String {
                 val ctx = getApplication<Application>()
                 val source = File(doc.localPath ?: doc.uriString)
@@ -703,27 +700,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return finalName
     }
 
-    /** Batch state (wireframe screen 11): accept every pending doc whose proposed name is at least 95% confident, in one tap. */
-    fun acceptAllHighConfidence() {
-        viewModelScope.launch {
-            val targets = pending.value.filter { it.confidence >= 0.95 }
-            if (targets.isEmpty()) return@launch
-            _busy.value = true
-            var done = 0
-            try {
-                for (doc in targets) {
-                    try {
-                        acceptInternal(doc)
-                        done++
-                    } catch (e: Exception) { /* one bad doc must not stop the batch */ }
-                }
-                _message.value = "Accepted $done of ${targets.size} document(s)"
-            } finally {
-                _busy.value = false
-            }
-        }
-    }
-
 
     // ---------------- Scan ingest + document filters ----------------
 
@@ -743,8 +719,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * are copied into the scan dir as ORIGINAL pages; a single page is
      * processed as a JPEG, multiple pages are rendered into one PDF
      * first (one scan = one document, pages are never split into
-     * separate proposals). The proposal lands in Needs review on
-     * Documents. (This is the old finishScanReview body, fed directly.)
+     * separate proposals). The document is named and filed into the
+     * library automatically. (This is the old finishScanReview body,
+     * fed directly.)
      */
     fun ingestScannedPages(uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -773,7 +750,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     withContext(Dispatchers.IO) { pages.forEach { File(it.filePath).delete() } }
                     processLocalFile(pdfFile, "pdf", DocEntity.SOURCE_SCAN, "Scanned document.pdf")
                 }
-                _message.value = "Scan ready — review the proposed name in Needs review"
+                _message.value = "Scan saved — named and filed in the library"
             } catch (e: Exception) {
                 _message.value = "Scan failed: ${e.message}"
             } finally {
@@ -962,9 +939,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Saves an edit-name result. Pending docs just change fields + proposed
-     * name. Accepted docs also rename the library file (local rename, or
-     * SAF renameTo with a copy+delete fallback).
+     * Saves an edit-name result. A pending (could-not-read) doc is also
+     * filed into the library under the edited name — naming it IS the
+     * filing, there is no separate accept step (v0.1.26). Accepted docs
+     * also rename the library file (local rename, or SAF renameTo with
+     * a copy+delete fallback).
      */
     fun applyEdit(
         doc: DocEntity,
@@ -986,7 +965,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     amount = amount?.takeIf { it.isNotBlank() },
                     desc = desc?.takeIf { it.isNotBlank() }
                 )
-                if (doc.status == DocEntity.STATUS_ACCEPTED && finalName != doc.filename) {
+                if (doc.status == DocEntity.STATUS_PENDING) {
+                    val sourceFile = File(doc.localPath ?: doc.uriString)
+                    val ext = doc.filename.substringAfterLast('.', "pdf")
+                    val (placedName, placedUri) = placeInLibrary(sourceFile, finalName, ext)
+                    withContext(Dispatchers.IO) { sourceFile.delete() }
+                    dao.update(
+                        updated.copy(
+                            filename = placedName,
+                            status = DocEntity.STATUS_ACCEPTED,
+                            uriString = placedUri,
+                            localPath = null
+                        )
+                    )
+                } else if (doc.status == DocEntity.STATUS_ACCEPTED && finalName != doc.filename) {
                     val newUri = renameAcceptedFile(doc, finalName)
                     dao.update(updated.copy(uriString = newUri))
                 } else {
@@ -1392,6 +1384,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     init {
         runUpgradePurge()
         runTextPurge()
+        runAutoAcceptBacklog()
+    }
+
+    /** Readability of an already-stored doc (v0.1.26 backlog sweep). */
+    private fun storedDocReadable(doc: DocEntity): Boolean =
+        doc.ocrText.isNotBlank() || doc.issuer != null || doc.amount != null ||
+            doc.isoDate != null || (doc.desc != null && doc.desc != "Document")
+
+    /**
+     * Backlog sweep (v0.1.26): proposals left over from the review-gate
+     * versions are filed automatically — Den removed the review step
+     * ("I am not going to verify it"). Readable leftovers are accepted
+     * into the library; the ones that could not be read at all stay
+     * pending and form the Couldn't read strip. Runs every launch and
+     * is idempotent: a filed doc is ACCEPTED and never revisited here,
+     * and a failed filing stays pending and retries next launch.
+     */
+    private fun runAutoAcceptBacklog() {
+        viewModelScope.launch {
+            try {
+                val backlog = withContext(Dispatchers.IO) { dao.allDocs() }
+                    .filter { it.status == DocEntity.STATUS_PENDING }
+                for (doc in backlog) {
+                    // Never file a row the upgrade purges own: a
+                    // discovered/legacy photo or text file is deleted
+                    // by them, not accepted — the skip makes the sweep
+                    // order-independent against the purges.
+                    if (Discovery.isPurgeableImage(doc.source, doc.status, doc.filename, doc.localPath)) continue
+                    if (Discovery.isPurgeableTextFile(doc.source, doc.status, doc.filename, doc.localPath)) continue
+                    if (!storedDocReadable(doc)) continue
+                    try {
+                        acceptInternal(doc)
+                    } catch (e: Exception) { /* stays pending; visible in the strip */ }
+                }
+            } catch (e: Exception) {
+                // A failed sweep must never block the app.
+            }
+        }
     }
 
     /**

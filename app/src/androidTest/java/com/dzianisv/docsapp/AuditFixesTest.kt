@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performLongClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextClearance
@@ -37,21 +38,31 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * v0.1.12 audit fixes, exercised end to end:
- *  - the Documents tab carries a pending-count badge (wireframe frame 2);
- *  - a low-confidence proposal shows the honest low-confidence state
- *    with Rescan / Name manually, not a junk name presented as normal
- *    (Den's "Other_Undated_9-59-M-G-M_…" proposal);
- *  - pending delete asks for confirmation (wireframe screen 11) and
- *    Cancel keeps the document;
+ * v0.1.26 no-review behavior, exercised end to end (the owner removed
+ * the review gate — readable docs file themselves, there is no
+ * Accept UI anywhere):
+ *  - the Documents tab badge counts ONLY could-not-read docs
+ *    (PENDING now means "could not be read at all": blank OCR and
+ *    no name signal). Readable proposals are never counted;
+ *  - the launch backlog sweep files a readable PENDING seed with
+ *    NO user action: the DB row becomes ACCEPTED and its file lands
+ *    in the library dir, while a could-not-read seed stays PENDING
+ *    and the badge shows 1;
+ *  - a low-confidence but readable proposal auto-files exactly like
+ *    any other readable doc — there is no low-confidence state;
+ *  - a could-not-read doc waits behind the "Couldn't read (n)"
+ *    strip; its Delete asks for confirmation and Cancel keeps the
+ *    row in the couldn't-read list;
+ *  - grid long-press opens a menu dialog and Delete there is
+ *    two-step (menu Delete, then the confirm view's Delete);
  *  - the Documents tab has its own search field (wireframe frame 2)
  *    that searches the whole index and has a no-match state;
  *  - the sample entry point exists in this DEBUG build (the release
  *    source set removes it — proven on the release APK separately).
  *
- * Pending docs are seeded into the Room index with real files, the
- * same pattern as WireframeScreensTest; everything after the seed is
- * real UI.
+ * Docs are seeded into the Room index with real files, the same
+ * pattern as WireframeScreensTest; everything after the seed is
+ * real UI (the sweep is the app's own launch work, not test code).
  */
 class AuditFixesTest {
 
@@ -78,18 +89,27 @@ class AuditFixesTest {
             bmp.recycle()
             return file
         }
-        val lowFile = writePng("audit-low.png") { _, _ -> }
+        val unreadFile = writePng("audit-unreadable.png") { _, _ -> }
+        val lowFile = writePng("audit-low.png") { canvas, paint ->
+            canvas.drawText("CORNER DELI", 40f, 80f, paint)
+            canvas.drawText("TOTAL \$8.75", 40f, 140f, paint)
+        }
         val hiFile = writePng("audit-hi.png") { canvas, paint ->
             canvas.drawText("COSTCO WHOLESALE", 40f, 80f, paint)
             canvas.drawText("TOTAL \$124.50", 40f, 140f, paint)
         }
         val hiName = "Receipt_2026-12-03_Costco-Wholesale_124-50_AuditTest.png"
+        val lowName = "Receipt_2026-12-04_Corner-Deli_8-75_AuditLow.png"
 
         val db = Room.databaseBuilder(context, DocDatabase::class.java, "docs.db")
             .addMigrations(DocDatabase.MIGRATION_2_3)
             .fallbackToDestructiveMigration(true).build()
         val ids = runBlocking {
-            val lowId = db.dao().insert(
+            // Could-not-read seed: blank OCR and no name signal at
+            // all (issuer/amount/isoDate null, desc null) — the ONLY
+            // shape that stays PENDING under v0.1.26 and the only
+            // thing the badge counts.
+            val unreadId = db.dao().insert(
                 DocEntity(
                     filename = "Other_Undated.png",
                     category = "Other",
@@ -97,25 +117,46 @@ class AuditFixesTest {
                     issuer = null,
                     amount = null,
                     desc = null,
-                    ocrText = "9:59 M G M unreadable blur",
+                    ocrText = "",
+                    status = DocEntity.STATUS_PENDING,
+                    uriString = unreadFile.absolutePath,
+                    localPath = unreadFile.absolutePath,
+                    sha256 = "audit-unread-0003",
+                    confidence = 0.0,
+                    source = DocEntity.SOURCE_IMPORT,
+                    // Small createdAt values keep these seeds LAST
+                    // among pre-existing docs — deliberate: other
+                    // classes share this install and their
+                    // first-item assumptions must survive. This test
+                    // reaches its own items by tag / by DB id, never
+                    // by position.
+                    createdAt = 2_000L
+                )
+            )
+            // Low-confidence but READABLE seed: a real proposal with
+            // a poor score (0.25). v0.1.26 has no low-confidence
+            // state — the sweep files it like any readable doc.
+            val lowId = db.dao().insert(
+                DocEntity(
+                    filename = lowName,
+                    category = "Receipt",
+                    isoDate = "2026-12-04",
+                    issuer = "Corner Deli",
+                    amount = "8.75",
+                    desc = "AuditLow",
+                    ocrText = "CORNER DELI TOTAL \$8.75",
                     status = DocEntity.STATUS_PENDING,
                     uriString = lowFile.absolutePath,
                     localPath = lowFile.absolutePath,
                     sha256 = "audit-low-0001",
                     confidence = 0.25,
                     source = DocEntity.SOURCE_IMPORT,
-                    // pending() sorts createdAt DESC. Small values
-                    // keep these seeds LAST in the Inbox — deliberate:
-                    // SmokeTest's freshly created sample proposal must
-                    // stay the FIRST composed item or its no-scroll
-                    // wait dies (proven in run 52674625092, where
-                    // near-MAX seed values put this low doc on top and
-                    // pushed the sample below the fold). This test
-                    // reaches its own items with an explicit
-                    // UiDevice scroll loop instead.
-                    createdAt = 2_000L
+                    createdAt = 1_500L
                 )
             )
+            // Readable high-confidence seed for the sweep + search:
+            // seeded PENDING, expected ACCEPTED after launch with
+            // no user action at all.
             val hiId = db.dao().insert(
                 DocEntity(
                     filename = hiName,
@@ -134,10 +175,24 @@ class AuditFixesTest {
                     createdAt = 1_000L
                 )
             )
-            lowId to hiId
+            Triple(unreadId, lowId, hiId)
         }
         db.close()
-        val (lowId, hiId) = ids
+        val (unreadId, lowId, hiId) = ids
+
+        // Fresh-DB status reads (a second Room instance per call,
+        // closed): the sweep runs in the app's own ViewModel, so the
+        // test polls the index instead of driving any UI.
+        fun dbStatus(id: Long): String? {
+            val freshDb = Room.databaseBuilder(context, DocDatabase::class.java, "docs.db")
+                .addMigrations(DocDatabase.MIGRATION_2_3)
+                .fallbackToDestructiveMigration(true).build()
+            try {
+                return runBlocking { freshDb.dao().allDocs().firstOrNull { it.id == id }?.status }
+            } finally {
+                freshDb.close()
+            }
+        }
 
         ActivityScenario.launch(MainActivity::class.java).use {
             dismissOnboardingIfShown()
@@ -145,9 +200,32 @@ class AuditFixesTest {
                 composeRule.onAllNodesWithText("Documents").fetchSemanticsNodes().isNotEmpty()
             }
 
-            // ---- Documents badge (wireframe frame 2): 2 pending docs ----
-            // The badge sits inside the Documents NavigationBarItem, whose
-            // semantics merge descendants — the tag only exists in the
+            // ---- Backlog sweep: readable PENDING seeds file
+            // themselves at launch, with NO user action. Both the
+            // high-confidence receipt and the low-confidence (0.25)
+            // one must end up ACCEPTED, with their files copied
+            // into the library dir; the could-not-read seed stays
+            // PENDING.
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                dbStatus(hiId) == DocEntity.STATUS_ACCEPTED &&
+                    dbStatus(lowId) == DocEntity.STATUS_ACCEPTED
+            }
+            assertTrue(
+                "could-not-read seed must stay PENDING",
+                dbStatus(unreadId) == DocEntity.STATUS_PENDING
+            )
+            val library = File(context.filesDir, "library")
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                library.listFiles()?.any { it.name == hiName } == true &&
+                    library.listFiles()?.any { it.name == lowName } == true
+            }
+
+            // ---- Documents badge (wireframe frame 2): the count is
+            // the could-not-read count ONLY — of this test's seeds
+            // that is exactly 1 (the two readable ones were swept
+            // into the library and never counted). The badge sits
+            // inside the Documents NavigationBarItem, whose semantics
+            // merge descendants — the tag only exists in the
             // UNMERGED tree.
             try {
                 composeRule.waitUntil(timeoutMillis = 30_000) {
@@ -160,29 +238,25 @@ class AuditFixesTest {
             }
             screenshot(context, "20-documents-badge")
 
-            // ---- Documents: low-confidence state + delete confirm ----
+            // ---- Documents: couldn't-read strip + delete confirm ----
             composeRule.onNodeWithTag("tab_documents").performClick()
             // Debug build: the sample entry point is present here; the
             // release build removes it (separate source set).
             composeRule.onNodeWithTag("sample_button", useUnmergedTree = true).assertIsDisplayed()
-            // The pending item is BELOW the fold: the inbox header +
-            // "Accept all" + the first (tall) pending item push it off
-            // screen, and a LazyColumn does not compose off-screen
-            // items — their tags never enter the semantics tree.
-            // Explicit scroll loop with OS-level UiDevice swipes
-            // (compose touch-injection did not move the list in run
-            // 51709236650; a swipe inside waitUntil's condition also
-            // lost the race in run 52672006532 once auto-processing
-            // put a real proposal above this seed). On timeout, dump
-            // the unmerged tree and photograph the screen.
+            // Open the couldn't-read list via the strip. The strip is
+            // a LazyColumn item and may sit below the fold behind
+            // leftover library items from other classes — explicit
+            // UiDevice swipe loop until its tag is composed (compose
+            // touch-injection did not move these lists reliably in
+            // earlier runs). On timeout, dump the tree + photograph.
             try {
                 val device = androidx.test.uiautomator.UiDevice.getInstance(instrumentation)
                 val scrollDeadline = System.currentTimeMillis() + 90_000
-                var lowFound = false
-                while (System.currentTimeMillis() < scrollDeadline && !lowFound) {
-                    lowFound = composeRule.onAllNodesWithTag("low_confidence_$lowId", useUnmergedTree = true)
+                var stripFound = false
+                while (System.currentTimeMillis() < scrollDeadline && !stripFound) {
+                    stripFound = composeRule.onAllNodesWithTag("couldnotread_strip", useUnmergedTree = true)
                         .fetchSemanticsNodes().isNotEmpty()
-                    if (!lowFound) {
+                    if (!stripFound) {
                         device.swipe(
                             device.displayWidth / 2, (device.displayHeight * 0.75f).toInt(),
                             device.displayWidth / 2, (device.displayHeight * 0.25f).toInt(), 12
@@ -190,28 +264,28 @@ class AuditFixesTest {
                         Thread.sleep(500)
                     }
                 }
-                if (!lowFound) throw AssertionError("low_confidence_$lowId never composed after scrolling")
+                if (!stripFound) throw AssertionError("couldnotread_strip never composed after scrolling")
             } catch (e: Throwable) {
                 composeRule.onRoot(useUnmergedTree = true).printToLog("AUDITFAIL")
-                screenshot(context, "21-FAILED-review-state")
+                screenshot(context, "21-FAILED-couldnotread-strip")
                 throw e
             }
-            composeRule.onNodeWithTag("low_confidence_$lowId", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-            // v0.1.16: the category drop-down changed the item's height,
-            // so the manual row can rest just below the fold after the
-            // scroll-to above — scroll to it explicitly before asserting.
-            composeRule.onNodeWithTag("manual_$lowId", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-            screenshot(context, "21-low-confidence")
+            screenshot(context, "21-couldnotread-strip")
+            composeRule.onNodeWithTag("couldnotread_strip", useUnmergedTree = true)
+                .performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                composeRule.onAllNodesWithTag("unreadable_name_$unreadId", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            screenshot(context, "21b-couldnotread-list")
 
-            // v0.1.21: Dismiss lives in the review card's ⋯ menu.
+            // Delete on the row asks for confirmation first.
             composeRule.waitUntil(timeoutMillis = 15_000) {
-                composeRule.onAllNodesWithTag("review_menu_$lowId", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("unreadable_delete_$unreadId", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithTag("review_menu_$lowId", useUnmergedTree = true).performScrollTo().performClick()
-            composeRule.waitUntil(timeoutMillis = 15_000) {
-                composeRule.onAllNodesWithTag("delete_$lowId", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onNodeWithTag("delete_$lowId", useUnmergedTree = true).performClick()
+            composeRule.onNodeWithTag("unreadable_delete_$unreadId", useUnmergedTree = true)
+                .performScrollTo().performClick()
             composeRule.waitUntil(timeoutMillis = 15_000) {
                 composeRule.onAllNodesWithText(
                     "The copy DocsApp made for processing is removed", substring = true
@@ -219,43 +293,29 @@ class AuditFixesTest {
             }
             screenshot(context, "22-pending-delete-confirm")
             composeRule.onNodeWithText("Cancel").performClick()
-            // Cancel keeps the document in Needs review.
+            // Cancel keeps the document: its row is still in the
+            // couldn't-read list (and the DB row is still PENDING).
             composeRule.waitUntil(timeoutMillis = 15_000) {
-                composeRule.onAllNodesWithTag("pending_name_$lowId", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-            }
-
-            // ---- Accept the good receipt, then search for it at Home ----
-            // Accept it through "Accept all 95%+" (header, always
-            // composed): the hi doc is the only >=95% proposal, and
-            // its own accept button sits in the second tall pending
-            // item — outside the composed window (same trap as the
-            // low-confidence wait).
-            composeRule.waitUntil(timeoutMillis = 30_000) {
-                val found = composeRule.onAllNodesWithTag("accept_all", useUnmergedTree = true)
+                composeRule.onAllNodesWithTag("unreadable_item_$unreadId", useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty()
-                if (!found) {
-                    val device = androidx.test.uiautomator.UiDevice.getInstance(instrumentation)
-                    device.swipe(
-                        device.displayWidth / 2, (device.displayHeight * 0.25f).toInt(),
-                        device.displayWidth / 2, (device.displayHeight * 0.75f).toInt(), 12
-                    )
-                }
-                found
             }
-            composeRule.onNodeWithTag("accept_all", useUnmergedTree = true).performScrollTo().performClick()
-            composeRule.waitUntil(timeoutMillis = 30_000) {
-                composeRule.onAllNodesWithTag("pending_name_$hiId", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
-            }
-            val library = File(context.filesDir, "library")
-            composeRule.waitUntil(timeoutMillis = 30_000) {
-                library.listFiles()?.any { it.name == hiName } == true
+            assertTrue(
+                "cancelled delete must keep the PENDING row",
+                dbStatus(unreadId) == DocEntity.STATUS_PENDING
+            )
+            // Back to the Documents home (library + strip).
+            composeRule.onNodeWithTag("couldnotread_back", useUnmergedTree = true).performClick()
+            composeRule.waitUntil(timeoutMillis = 15_000) {
+                composeRule.onAllNodesWithTag("couldnotread_strip", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
             }
 
+            // ---- Search for the swept receipt at Home ----
             // v0.1.21: search is the Documents search field (the same
             // tab — the click below is a no-op tab tap, kept so the
-            // flow reads like the user's). The accepted doc is found
-            // as a search result row, and the count line is the
-            // whole-index search_count.
+            // flow reads like the user's). The swept (ACCEPTED) doc
+            // is found as a search result row, and the count line is
+            // the whole-index search_count.
             composeRule.onNodeWithTag("tab_documents").performClick()
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 composeRule.onAllNodesWithTag("search_field", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
@@ -280,6 +340,60 @@ class AuditFixesTest {
             }
             screenshot(context, "24-home-search-empty")
             assertTrue("no-match state must be shown", true)
+
+            // ---- Grid long-press delete: menu, then confirm ----
+            // Clear the search so the library grid is back, then
+            // hunt the swept receipt's grid card by tag (leftover
+            // library items from other classes can push it below
+            // the fold — same UiDevice swipe loop as above).
+            composeRule.onNodeWithTag("search_field", useUnmergedTree = true).performTextClearance()
+            try {
+                val device = androidx.test.uiautomator.UiDevice.getInstance(instrumentation)
+                val scrollDeadline = System.currentTimeMillis() + 90_000
+                var cardFound = false
+                while (System.currentTimeMillis() < scrollDeadline && !cardFound) {
+                    cardFound = composeRule.onAllNodesWithTag("grid_$hiName", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                    if (!cardFound) {
+                        device.swipe(
+                            device.displayWidth / 2, (device.displayHeight * 0.75f).toInt(),
+                            device.displayWidth / 2, (device.displayHeight * 0.25f).toInt(), 12
+                        )
+                        Thread.sleep(500)
+                    }
+                }
+                if (!cardFound) throw AssertionError("grid_$hiName never composed after scrolling")
+            } catch (e: Throwable) {
+                composeRule.onRoot(useUnmergedTree = true).printToLog("AUDITFAIL")
+                screenshot(context, "25-FAILED-grid-card")
+                throw e
+            }
+            composeRule.onNodeWithTag("grid_$hiName", useUnmergedTree = true)
+                .performScrollTo().performLongClick()
+            // Step 1: the menu dialog's Delete only switches the
+            // dialog to its confirm view — nothing is deleted yet.
+            composeRule.waitUntil(timeoutMillis = 15_000) {
+                composeRule.onAllNodesWithTag("grid_delete_dialog", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty() &&
+                    composeRule.onAllNodesWithTag("grid_menu_delete", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("grid_menu_delete", useUnmergedTree = true).performClick()
+            assertTrue(
+                "menu Delete alone must not delete the doc",
+                dbStatus(hiId) == DocEntity.STATUS_ACCEPTED
+            )
+            // Step 2: the confirm view's Delete removes it.
+            composeRule.waitUntil(timeoutMillis = 15_000) {
+                composeRule.onAllNodesWithTag("grid_delete_confirm", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            screenshot(context, "25-grid-delete-confirm")
+            composeRule.onNodeWithTag("grid_delete_confirm", useUnmergedTree = true).performClick()
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                dbStatus(hiId) == null &&
+                    library.listFiles()?.any { it.name == hiName } != true
+            }
         }
     }
 
