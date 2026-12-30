@@ -725,7 +725,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
 
-    // ---------------- Scan review (wireframe screen 8) ----------------
+    // ---------------- Scan ingest + document filters ----------------
 
     data class ScanPageState(
         val id: String,
@@ -734,16 +734,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             com.dzianisv.docsapp.core.PageFilter.ORIGINAL
     )
 
-    private val _scanPages = MutableStateFlow<List<ScanPageState>?>(null)
-    val scanPages: StateFlow<List<ScanPageState>?> = _scanPages
-    private val _reviewActive = MutableStateFlow(false)
-    val reviewActive: StateFlow<Boolean> = _reviewActive
-
     private fun scanDir(): File =
         File(getApplication<Application>().filesDir, "scanpages").apply { mkdirs() }
 
-    /** Copies scanner page URIs into the scan dir and opens the review screen. */
-    fun beginScanReview(uris: List<Uri>) {
+    /**
+     * A finished scan (v0.1.21, wireframes v5): there is no scan-review
+     * screen any more — the pages go straight into the pipeline. They
+     * are copied into the scan dir as ORIGINAL pages; a single page is
+     * processed as a JPEG, multiple pages are rendered into one PDF
+     * first (one scan = one document, pages are never split into
+     * separate proposals). The proposal lands in Needs review on
+     * Documents. (This is the old finishScanReview body, fed directly.)
+     */
+    fun ingestScannedPages(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             _busy.value = true
@@ -758,115 +761,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         ScanPageState(id = UUID.randomUUID().toString(), filePath = file.absolutePath)
                     }
                 }
-                _scanPages.value = pages
-                _reviewActive.value = true
-            } catch (e: Exception) {
-                _message.value = "Scan failed: ${e.message}"
-            } finally {
-                _busy.value = false
-            }
-        }
-    }
-
-    fun setScanPageFilter(id: String, filter: com.dzianisv.docsapp.core.PageFilter) {
-        _scanPages.value = _scanPages.value?.map { if (it.id == id) it.copy(filter = filter) else it }
-    }
-
-    fun moveScanPage(id: String, direction: Int) {
-        val pages = _scanPages.value ?: return
-        val index = pages.indexOfFirst { it.id == id }
-        val target = index + direction
-        if (index < 0 || target < 0 || target >= pages.size) return
-        val mutable = pages.toMutableList()
-        val item = mutable.removeAt(index)
-        mutable.add(target, item)
-        _scanPages.value = mutable
-    }
-
-    fun deleteScanPage(id: String) {
-        val pages = _scanPages.value ?: return
-        val page = pages.firstOrNull { it.id == id } ?: return
-        viewModelScope.launch { withContext(Dispatchers.IO) { File(page.filePath).delete() } }
-        val rest = pages.filter { it.id != id }
-        if (rest.isEmpty()) {
-            _scanPages.value = null
-            _reviewActive.value = false
-        } else {
-            _scanPages.value = rest
-        }
-    }
-
-    /** Retake: replace one page with a fresh scanner result (first page of the result). */
-    fun replaceScanPage(id: String, uris: List<Uri>) {
-        val first = uris.firstOrNull() ?: return
-        viewModelScope.launch {
-            try {
-                val ctx = getApplication<Application>()
-                val file = withContext(Dispatchers.IO) {
-                    val f = File(scanDir(), "page-${UUID.randomUUID()}.jpg")
-                    ctx.contentResolver.openInputStream(first)?.use { input ->
-                        f.outputStream().use { input.copyTo(it) }
-                    } ?: throw IllegalStateException("Cannot read scanned page")
-                    f
-                }
-                _scanPages.value = _scanPages.value?.map {
-                    if (it.id == id) {
-                        viewModelScope.launch { withContext(Dispatchers.IO) { File(it.filePath).delete() } }
-                        it.copy(filePath = file.absolutePath)
-                    } else it
-                }
-            } catch (e: Exception) {
-                _message.value = "Retake failed: ${e.message}"
-            }
-        }
-    }
-
-    /** Add page: append fresh scanner results to the session. */
-    fun appendScanPages(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        viewModelScope.launch {
-            try {
-                val ctx = getApplication<Application>()
-                val added = withContext(Dispatchers.IO) {
-                    uris.map { uri ->
-                        val f = File(scanDir(), "page-${UUID.randomUUID()}.jpg")
-                        ctx.contentResolver.openInputStream(uri)?.use { input ->
-                            f.outputStream().use { input.copyTo(it) }
-                        } ?: throw IllegalStateException("Cannot read scanned page")
-                        ScanPageState(id = UUID.randomUUID().toString(), filePath = f.absolutePath)
-                    }
-                }
-                _scanPages.value = (_scanPages.value ?: emptyList()) + added
-            } catch (e: Exception) {
-                _message.value = "Add page failed: ${e.message}"
-            }
-        }
-    }
-
-    fun cancelScanReview() {
-        val pages = _scanPages.value ?: emptyList()
-        viewModelScope.launch { withContext(Dispatchers.IO) { pages.forEach { File(it.filePath).delete() } } }
-        _scanPages.value = null
-        _reviewActive.value = false
-    }
-
-    /**
-     * "Done — name it": a single unfiltered image page goes through the
-     * normal pipeline as-is; anything else (multi-page, or any filter)
-     * is rendered into one multi-page PDF first, then processed — the
-     * proposal lands in the Inbox.
-     */
-    fun finishScanReview() {
-        val pages = _scanPages.value ?: return
-        _scanPages.value = null
-        _reviewActive.value = false
-        viewModelScope.launch {
-            _busy.value = true
-            try {
                 val single = pages.singleOrNull()
-                if (single != null &&
-                    single.filter == com.dzianisv.docsapp.core.PageFilter.ORIGINAL
-                ) {
+                if (single != null) {
                     val f = File(single.filePath)
                     val target = File(pendingDir(), "scan-${UUID.randomUUID()}.jpg")
                     withContext(Dispatchers.IO) { f.copyTo(target, overwrite = true); f.delete() }
@@ -877,7 +773,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     withContext(Dispatchers.IO) { pages.forEach { File(it.filePath).delete() } }
                     processLocalFile(pdfFile, "pdf", DocEntity.SOURCE_SCAN, "Scanned document.pdf")
                 }
-                _message.value = "Scan ready — review the proposed name in the Inbox"
+                _message.value = "Scan ready — review the proposed name in Needs review"
             } catch (e: Exception) {
                 _message.value = "Scan failed: ${e.message}"
             } finally {
@@ -917,25 +813,129 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Filtered preview bitmap for one review page (downscaled for display). */
-    suspend fun scanPagePreview(page: ScanPageState, maxDim: Int = 1100): Bitmap? =
-        withContext(Dispatchers.IO) {
-            try {
-                var bitmap = BitmapFactory.decodeFile(page.filePath) ?: return@withContext null
-                if (bitmap.width > maxDim || bitmap.height > maxDim) {
-                    val scale = maxDim.toFloat() / maxOf(bitmap.width, bitmap.height)
-                    bitmap = Bitmap.createScaledBitmap(
-                        bitmap,
-                        (bitmap.width * scale).toInt().coerceAtLeast(1),
-                        (bitmap.height * scale).toInt().coerceAtLeast(1),
-                        true
-                    )
-                }
-                com.dzianisv.docsapp.core.PageFilters.apply(bitmap, page.filter)
-            } catch (e: Exception) {
-                null
-            }
+    // ---------------- Document filters (wireframes v5, frame 5) ----------------
+
+    /** The untouched original kept beside a filtered doc: "<name>.orig". */
+    private fun filterOrigFile(file: File): File =
+        File(file.parentFile, file.name + ".orig")
+
+    /** The sidecar recording a doc's chosen filter: "<name>.filter" (enum name). */
+    private fun filterSidecarFile(file: File): File =
+        File(file.parentFile, file.name + ".filter")
+
+    /**
+     * The filter currently applied to [doc], read from its sidecar
+     * file. Docs behind a content:// URI have no local file DocsApp
+     * may rewrite — always ORIGINAL for them.
+     */
+    fun docFilter(doc: DocEntity): com.dzianisv.docsapp.core.PageFilter {
+        if (doc.uriString.startsWith("content://")) {
+            return com.dzianisv.docsapp.core.PageFilter.ORIGINAL
         }
+        return try {
+            val sidecar = filterSidecarFile(File(doc.uriString))
+            if (sidecar.exists()) {
+                com.dzianisv.docsapp.core.PageFilter.fromName(sidecar.readText().trim())
+            } else {
+                com.dzianisv.docsapp.core.PageFilter.ORIGINAL
+            }
+        } catch (e: Exception) {
+            com.dzianisv.docsapp.core.PageFilter.ORIGINAL
+        }
+    }
+
+    /**
+     * Applies [filter] to the doc's stored file. The first non-ORIGINAL
+     * choice copies the current file to "<name>.orig"; every render
+     * starts from that original, so filters never stack and ORIGINAL
+     * always restores the untouched scan (the .orig copy is moved back
+     * over the file and both sidecars are deleted). Images are
+     * re-encoded in place (PNG stays PNG, everything else JPEG 95);
+     * PDFs are re-rendered page by page (width capped at 1600px, white
+     * background) into a fresh PdfDocument over the file.
+     */
+    suspend fun applyDocFilter(doc: DocEntity, filter: com.dzianisv.docsapp.core.PageFilter) {
+        if (doc.uriString.startsWith("content://")) return
+        _busy.value = true
+        try {
+            withContext(Dispatchers.IO) {
+                val file = File(doc.uriString)
+                if (!file.exists()) throw IllegalStateException("Document file is missing")
+                val orig = filterOrigFile(file)
+                val sidecar = filterSidecarFile(file)
+                if (filter == com.dzianisv.docsapp.core.PageFilter.ORIGINAL) {
+                    if (orig.exists()) {
+                        orig.copyTo(file, overwrite = true)
+                        orig.delete()
+                    }
+                    sidecar.delete()
+                    return@withContext
+                }
+                if (!orig.exists()) {
+                    file.copyTo(orig, overwrite = true)
+                }
+                val ext = file.extension.lowercase()
+                if (ext == "pdf") {
+                    renderFilteredPdf(orig, file, filter)
+                } else {
+                    val bitmap = BitmapFactory.decodeFile(orig.absolutePath)
+                        ?: throw IllegalStateException("Cannot read document image")
+                    val filtered = com.dzianisv.docsapp.core.PageFilters.apply(bitmap, filter)
+                    file.outputStream().use { out ->
+                        if (ext == "png") {
+                            filtered.compress(Bitmap.CompressFormat.PNG, 100, out)
+                        } else {
+                            filtered.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                        }
+                    }
+                }
+                sidecar.writeText(filter.name)
+            }
+        } catch (e: Exception) {
+            _message.value = "Filter failed: ${e.message}"
+        } finally {
+            _busy.value = false
+        }
+    }
+
+    /** Renders every page of [orig] through [filter] into a new PDF written over [out]. */
+    private fun renderFilteredPdf(
+        orig: File,
+        out: File,
+        filter: com.dzianisv.docsapp.core.PageFilter
+    ) {
+        val pdf = android.graphics.pdf.PdfDocument()
+        try {
+            android.os.ParcelFileDescriptor.open(
+                orig, android.os.ParcelFileDescriptor.MODE_READ_ONLY
+            ).use { pfd ->
+                android.graphics.pdf.PdfRenderer(pfd).use { renderer ->
+                    for (i in 0 until renderer.pageCount) {
+                        renderer.openPage(i).use { page ->
+                            val scale = (1600f / page.width).coerceAtMost(1f)
+                            val w = (page.width * scale).toInt().coerceAtLeast(1)
+                            val h = (page.height * scale).toInt().coerceAtLeast(1)
+                            var bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            bitmap.eraseColor(android.graphics.Color.WHITE)
+                            page.render(
+                                bitmap, null, null,
+                                android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY
+                            )
+                            bitmap = com.dzianisv.docsapp.core.PageFilters.apply(bitmap, filter)
+                            val info = android.graphics.pdf.PdfDocument.PageInfo
+                                .Builder(bitmap.width, bitmap.height, i).create()
+                            val pdfPage = pdf.startPage(info)
+                            pdfPage.canvas.drawBitmap(bitmap, 0f, 0f, null)
+                            pdf.finishPage(pdfPage)
+                        }
+                    }
+                }
+            }
+            out.outputStream().use { pdf.writeTo(it) }
+        } finally {
+            pdf.close()
+        }
+    }
 
     // ---------------- Edit name (wireframe screen 9) ----------------
 
@@ -1302,7 +1302,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (doc.uriString.startsWith("content://")) {
                         try { ctx.contentResolver.delete(Uri.parse(doc.uriString), null, null) } catch (e: Exception) { /* already gone */ }
                     } else {
-                        File(doc.uriString).delete()
+                        val file = File(doc.uriString)
+                        file.delete()
+                        // Filter sidecars (v0.1.21) die with the doc.
+                        filterOrigFile(file).delete()
+                        filterSidecarFile(file).delete()
                     }
                 }
                 dao.delete(doc.id)
