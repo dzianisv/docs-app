@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.dzianisv.docsapp.ui.MainActivity
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -29,7 +30,7 @@ import java.io.FileOutputStream
 /**
  * End-to-end smoke test (app-builder skill section 4): launch the app,
  * run the sample receipt through the real OCR -> extractor -> naming
- * pipeline, accept it, and prove it lands in the Explorer with the
+ * pipeline, accept it, and prove it lands in the Documents library with the
  * output file on disk. Screenshots are saved at every step.
  */
 class SmokeTest {
@@ -47,11 +48,12 @@ class SmokeTest {
         // AcceptanceGridTest's job) — continue without full access.
         dismissOnboardingIfShown()
 
-        // Home is the default tab now; the sample flow lives in the Inbox.
+        // Documents is the default (and only) tab for content now;
+        // the sample flow lives in its Needs review section.
         composeRule.waitUntil(timeoutMillis = 30_000) {
-            composeRule.onAllNodesWithText("Inbox").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("Documents").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("Inbox").performClick()
+        composeRule.onNodeWithTag("tab_documents").performClick()
 
         // Generate the sample receipt through the real pipeline.
         composeRule.waitUntil(timeoutMillis = 30_000) {
@@ -69,22 +71,22 @@ class SmokeTest {
             composeRule.onRoot().printToLog("SMOKETEST")
             throw e
         }
-        screenshot(context, "02-inbox-proposal")
+        screenshot(context, "02-review-proposal")
         composeRule.onAllNodesWithText("Receipt_", substring = true)[0].assertIsDisplayed()
 
-        // Accept it into the library. Since v0.1.15 the Inbox can
-        // hold auto-processed proposals from earlier tests too —
-        // take the first composed Accept (pending sorts newest
-        // first, and the sample was just created).
-        composeRule.onAllNodesWithContentDescription("Accept")[0].performClick()
+        // Accept it into the library. Since v0.1.15 the review
+        // section can hold auto-processed proposals from earlier
+        // tests too — take the first composed Accept (pending sorts
+        // newest first, and the sample was just created).
+        composeRule.onAllNodesWithText("Accept")[0].performClick()
 
-        // It must show up in the Explorer.
-        composeRule.onNodeWithText("Explorer").performClick()
+        // It must show up in the library on Documents (the search and
+        // the library live on the same tab now — no navigation).
         composeRule.waitUntil(timeoutMillis = 30_000) {
             composeRule.onAllNodesWithText("Receipt_", substring = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        screenshot(context, "03-explorer")
+        screenshot(context, "03-documents-library")
         composeRule.onAllNodesWithText("Receipt_", substring = true)[0].assertIsDisplayed()
 
         // And the output file must exist in the app library.
@@ -97,11 +99,39 @@ class SmokeTest {
         screenshot(context, "04-done")
 
         // ---- Sign it: draw a signature on the pad, stamp the document ----
-        // Two accepted docs can share the Explorer (AuditFixesTest
-        // accepts one too, and the DB is shared across classes):
-        // "Sign" then matches several nodes. Ours is the newest
-        // accepted doc — Explorer sorts createdAt DESC, so index 0.
-        composeRule.onAllNodesWithText("Sign")[0].assertIsDisplayed().performClick()
+        // v0.1.21: signing starts from the document view's one primary
+        // button. Search Documents for the sample (search covers the
+        // whole index) and open the newest accepted Receipt_ row —
+        // search results sort createdAt DESC, so index 0 is ours even
+        // when other classes share the DB (AuditFixesTest accepts a
+        // Receipt_ too).
+        // The concrete result row is explorer_item_<id>: resolve our
+        // doc's id from the index (newest accepted Receipt_ — the
+        // sample was just accepted; the pattern is AuditFixesTest's).
+        val idDb = androidx.room.Room.databaseBuilder(
+            context, com.dzianisv.docsapp.data.DocDatabase::class.java, "docs.db"
+        ).addMigrations(com.dzianisv.docsapp.data.DocDatabase.MIGRATION_2_3)
+            .fallbackToDestructiveMigration(true).build()
+        val sampleId = try {
+            kotlinx.coroutines.runBlocking {
+                idDb.dao().accepted().first()
+                    .firstOrNull { it.filename.startsWith("Receipt_") }?.id
+            }
+        } finally {
+            idDb.close()
+        }
+        assertTrue("sample doc must be in the accepted index", sampleId != null)
+        composeRule.onNodeWithTag("search_field").performClick()
+        composeRule.onNodeWithTag("search_field").performTextInput("Receipt")
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithTag("explorer_item_$sampleId")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("explorer_item_$sampleId").performClick()
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithTag("view_sign").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("view_sign").performClick()
         composeRule.waitUntil(timeoutMillis = 30_000) {
             composeRule.onAllNodesWithText("Draw signature").fetchSemanticsNodes().isNotEmpty()
         }
@@ -125,11 +155,11 @@ class SmokeTest {
         screenshot(context, "06-sign-screen")
         composeRule.onNodeWithTag("apply_signature").performClick()
 
-        // A _Signed item appears in the Explorer and the signed file exists.
+        // A _Signed item appears on Documents and the signed file exists.
         composeRule.waitUntil(timeoutMillis = 30_000) {
             composeRule.onAllNodesWithText("_Signed", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
-        screenshot(context, "07-signed-in-explorer")
+        screenshot(context, "07-signed-in-documents")
         composeRule.waitUntil(timeoutMillis = 30_000) {
             library.listFiles()?.any { it.name.contains("_Signed") } == true
         }
@@ -145,7 +175,7 @@ class SmokeTest {
             composeRule.waitUntil(timeoutMillis = 8_000) {
                 composeRule.onAllNodesWithTag("onboarding_skip").fetchSemanticsNodes().isNotEmpty() ||
                     composeRule.onAllNodesWithText("Try sample receipt").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithText("Inbox").fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithText("Documents").fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: Throwable) {
             return
@@ -153,7 +183,7 @@ class SmokeTest {
         if (composeRule.onAllNodesWithTag("onboarding_skip").fetchSemanticsNodes().isNotEmpty()) {
             composeRule.onNodeWithTag("onboarding_skip").performClick()
             composeRule.waitUntil(timeoutMillis = 15_000) {
-                composeRule.onAllNodesWithText("Inbox").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("Documents").fetchSemanticsNodes().isNotEmpty()
             }
         }
     }
