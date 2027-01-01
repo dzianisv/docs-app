@@ -92,6 +92,7 @@ export default {
       '{"category": "...", "date": "YYYY-MM-DD or null", "issuer": "... or null",',
       ' "amount": "123.45 or null", "desc": "1-3 words or null", "confidence": 0.0-1.0}',
       `category must be one of: ${CATEGORIES.join(", ")}.`,
+      "Classify by what the document IS, not by words it mentions: a tax return or tax form (1040, W-2, 1099, any Schedule, any tax preparer) is Tax even when it contains insurance, medical or contract words.",
       fileName ? `Current file name: ${fileName}` : "",
       "OCR text:",
       ocrText,
