@@ -518,6 +518,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
+        // Document-identity precedence (v0.1.27): the refinement may
+        // improve name parts, but it must not reclassify a document
+        // whose identity the text itself proves — a tax return stays
+        // Tax even when the model keys on the insurance words inside
+        // it (Den's FreeTaxUSA return filed as Insurance, 2026-12-31).
+        RuleExtractor.strongCategory(ocrText)?.let { strong ->
+            if (extracted.category != strong) {
+                extracted = extracted.copy(category = strong)
+            }
+        }
         // Central name-quality gate (v0.1.16): whatever the source —
         // rules, filename stem, or AI — a gibberish part never reaches
         // the proposed name. Den's phone showed
