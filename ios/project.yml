@@ -64,6 +64,16 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.dzianisv.docsapp.UITests
     dependencies:
       - target: DocsApp
+  DocsAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: DocsAppTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dzianisv.docsapp.Tests
+    dependencies:
+      - target: DocsApp
 schemes:
   DocsApp:
     build:
@@ -73,4 +83,5 @@ schemes:
     test:
       targets:
         - DocsAppUITests
+        - DocsAppTests
       gatherCoverageData: false
