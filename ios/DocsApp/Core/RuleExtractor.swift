@@ -147,9 +147,41 @@ enum RuleExtractor {
         return all.max(by: { (Double($0) ?? 0) < (Double($1) ?? 0) })
     }
 
+    /// Document-identity evidence (v0.1.27, parity with Android):
+    /// markers that say what a document IS, as opposed to topics it
+    /// merely mentions. A tax return is full of other categories'
+    /// vocabulary — health-insurance premiums on Schedule A, medical
+    /// expenses, withholding — and the flat first-match order in
+    /// extractCategory let the word "insurance" anywhere in a 12-page
+    /// FreeTaxUSA return classify the whole return as Insurance
+    /// (Den's phone, 2026-12-31). Identity evidence is evaluated
+    /// BEFORE every topic keyword, and the same precedence is applied
+    /// after AI refinement in ProcessingQueue.
+    static func strongCategory(_ text: String) -> String? {
+        hasTaxReturnEvidence(text.uppercased()) ? "Tax" : nil
+    }
+
+    /// Tax-preparation software produces tax documents and nothing else.
+    private static let taxPreparers = [
+        "FREETAXUSA", "TURBOTAX", "H&R BLOCK", "HR BLOCK", "TAXACT",
+        "TAXSLAYER", "JACKSON HEWITT", "LIBERTY TAX", "CREDIT KARMA TAX",
+        "CASH APP TAXES",
+    ]
+
+    private static func hasTaxReturnEvidence(_ t: String) -> Bool {
+        if t.contains("TAX RETURN") || t.contains("TAX STATEMENT") { return true }
+        if t.contains("1040") || t.contains("W-2") || t.contains("1099") { return true }
+        if t.contains("ADJUSTED GROSS INCOME") || t.contains("TAXABLE INCOME") { return true }
+        if t.contains("INTERNAL REVENUE SERVICE") { return true }
+        if t.range(of: #"\bSCHEDULE\s+[A-Z]{1,2}\b"#, options: .regularExpression) != nil { return true }
+        if taxPreparers.contains(where: { t.contains($0) }) { return true }
+        return false
+    }
+
     static func extractCategory(_ text: String) -> String {
         let t = text.uppercased()
         func has(_ s: String) -> Bool { t.contains(s) }
+        if let strong = strongCategory(text) { return strong }
         switch true {
         case has("GIFT CERTIFICATE"), has("GIFT CARD"): return "Gift-Certificate"
         case has("PARKING TICKET"), has("CITATION"), has("FINE"), has("VIOLATION"): return "Fine"
