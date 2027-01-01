@@ -174,8 +174,45 @@ object RuleExtractor {
         return all.maxByOrNull { it.toDoubleOrNull() ?: 0.0 }
     }
 
+    /**
+     * Document-identity evidence (v0.1.27): markers that say what a
+     * document IS, as opposed to topics it merely mentions. A tax
+     * return is full of other categories' vocabulary — health-insurance
+     * premiums on Schedule A, medical expenses, withholding — and the
+     * flat first-match order in [extractCategory] let the word
+     * "insurance" anywhere in a 12-page FreeTaxUSA return classify the
+     * whole return as Insurance (Den's phone, 2026-12-31: his tax
+     * return was filed as Insurance_2026-12-28_…). Identity evidence
+     * is therefore evaluated BEFORE every topic keyword here, and the
+     * same precedence is applied after AI refinement in the pipeline
+     * merge: a document carrying tax-return identity markers is Tax,
+     * whatever else it talks about.
+     */
+    fun strongCategory(text: String): String? =
+        if (hasTaxReturnEvidence(text.uppercase())) "Tax" else null
+
+    private val scheduleRe = Regex("""\bSCHEDULE\s+[A-Z]{1,2}\b""")
+
+    /** Tax-preparation software produces tax documents and nothing else. */
+    private val taxPreparers = listOf(
+        "FREETAXUSA", "TURBOTAX", "H&R BLOCK", "HR BLOCK", "TAXACT",
+        "TAXSLAYER", "JACKSON HEWITT", "LIBERTY TAX", "CREDIT KARMA TAX",
+        "CASH APP TAXES"
+    )
+
+    private fun hasTaxReturnEvidence(t: String): Boolean {
+        if ("TAX RETURN" in t || "TAX STATEMENT" in t) return true
+        if ("1040" in t || "W-2" in t || "1099" in t) return true
+        if ("ADJUSTED GROSS INCOME" in t || "TAXABLE INCOME" in t) return true
+        if ("INTERNAL REVENUE SERVICE" in t) return true
+        if (scheduleRe.containsMatchIn(t)) return true
+        if (taxPreparers.any { it in t }) return true
+        return false
+    }
+
     fun extractCategory(text: String): String {
         val t = text.uppercase()
+        strongCategory(text)?.let { return it }
         return when {
             "GIFT CERTIFICATE" in t || "GIFT CARD" in t -> "Gift-Certificate"
             "PARKING TICKET" in t || "CITATION" in t || "FINE" in t || "VIOLATION" in t -> "Fine"
