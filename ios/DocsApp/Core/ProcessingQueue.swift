@@ -76,6 +76,22 @@ final class ProcessingQueue {
             }
         }
 
+        // Document-identity precedence (v0.1.27, parity with Android):
+        // the refinement may improve name parts, but it must not
+        // reclassify a document whose identity the text itself
+        // proves — a tax return stays Tax even when the model keys
+        // on the insurance words inside it (Den's FreeTaxUSA return
+        // filed as Insurance, 2026-12-31).
+        if let strong = RuleExtractor.strongCategory(text), extracted.category != strong {
+            extracted = ExtractedDoc(
+                category: strong,
+                isoDate: extracted.isoDate,
+                issuer: extracted.issuer,
+                amount: extracted.amount,
+                desc: extracted.desc,
+                confidence: extracted.confidence)
+        }
+
         // No readable text: fall back to the original file name
         // (mirrors Android) — its base becomes the description and a
         // date in the name is kept, but only when the base passes
