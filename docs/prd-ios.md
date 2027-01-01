@@ -158,3 +158,24 @@ mention above.
       **Rename** (2) — the Edit name screen opens with the category
       drop-down and filename fields. Two taps from the grid to
       fixing a name or category.
+
+## Amendment — 2026-12-31 (v0.1.27): classification precedence invariant
+
+Den's report, 2026-12-31: his 12-page FreeTaxUSA tax return was filed
+as `Insurance_2026-12-28_…`. Root cause: the category rules were a
+flat first-match list in which the topic keyword "insurance" was
+tested before any tax marker, and the AI refinement could replace
+the category unchecked — words a document merely mentions captured
+its identity.
+
+**Invariant:** document-identity evidence outranks topic keywords.
+Tax forms and returns — federal and state schedules, any preparer
+(FreeTaxUSA, TurboTax, H&R Block, IRS/state forms) — classify as
+**Tax**, and insurance-related (or any other category's) words inside
+them never capture the document. The precedence holds in the rule
+extractor AND after AI refinement: the model may refine name parts
+but must not reclassify a document whose identity the text proves.
+Regression: `TaxClassificationTest` (Android unit tests) /
+`TaxClassificationTests` (iOS unit tests) feed a multi-page tax
+return containing insurance words and assert Tax, plus a real
+insurance policy asserting Insurance.
