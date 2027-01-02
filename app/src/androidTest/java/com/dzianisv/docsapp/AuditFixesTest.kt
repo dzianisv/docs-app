@@ -287,7 +287,7 @@ class AuditFixesTest {
                 .performScrollTo().performClick()
             composeRule.waitUntil(timeoutMillis = 15_000) {
                 composeRule.onAllNodesWithText(
-                    "The copy DocsApp made for processing is removed", substring = true
+                    "The copy Docs made for processing is removed", substring = true
                 ).fetchSemanticsNodes().isNotEmpty()
             }
             screenshot(context, "22-pending-delete-confirm")
