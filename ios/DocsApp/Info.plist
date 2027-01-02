@@ -19,11 +19,11 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>DocsApp</string>
+	<string>Docs</string>
 	<key>NSCameraUsageDescription</key>
-	<string>DocsApp uses the camera to scan documents.</string>
+	<string>Docs uses the camera to scan documents.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>DocsApp lets you pick a photo of your signature and import document photos.</string>
+	<string>Docs lets you pick a photo of your signature and import document photos.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>PatrickHand-Regular.ttf</string>
