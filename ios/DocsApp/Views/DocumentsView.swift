@@ -72,7 +72,7 @@ struct DocumentsView: View {
                 }
                 if store.aiKeyDead {
                     HStack {
-                        Text("AI naming unavailable — update DocsApp. Naming continues on-device.")
+                        Text("AI naming unavailable — update Docs. Naming continues on-device.")
                             .font(Hand.font(14))
                         Spacer()
                         Button("Dismiss") { store.aiKeyDead = false }
@@ -326,7 +326,7 @@ struct FirstLaunchView: View {
                 .font(.system(size: 54, weight: .light))
             Text("Your documents live here")
                 .font(Hand.font(26))
-            Text("Scan paper with the black button below, or Import files and photos. DocsApp reads them, names them properly, and keeps them searchable. Documents you scan or import are yours — iOS does not let any app browse the whole phone.")
+            Text("Scan paper with the black button below, or Import files and photos. Docs reads them, names them properly, and keeps them searchable. Documents you scan or import are yours — iOS does not let any app browse the whole phone.")
                 .font(Hand.font(17))
                 .foregroundStyle(Hand.faint)
                 .multilineTextAlignment(.center)
