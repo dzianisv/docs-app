@@ -560,7 +560,7 @@ fun DocumentsScreen(
                 ListItem(
                     headlineContent = { Text("AI naming is unavailable") },
                     supportingContent = {
-                        Text("Documents are still named on this phone. Update DocsApp to restore AI naming.")
+                        Text("Documents are still named on this phone. Update Docs to restore AI naming.")
                     }
                 )
                 Button(
@@ -575,7 +575,7 @@ fun DocumentsScreen(
                         } catch (e: Exception) { /* no browser — prompt stays visible */ }
                     },
                     modifier = Modifier.fillMaxWidth().testTag("ai_update_button")
-                ) { Text("Update DocsApp") }
+                ) { Text("Update Docs") }
             }
         }
         OutlinedTextField(
@@ -992,7 +992,7 @@ fun DocumentsScreen(
                                 doc != null && doc.status == DocEntity.STATUS_ACCEPTED ->
                                     "Delete ${item.name} from the library and the index? This cannot be undone."
                                 doc != null ->
-                                    "Delete ${item.name}? The copy DocsApp made for processing is removed; the original file on your phone stays."
+                                    "Delete ${item.name}? The copy Docs made for processing is removed; the original file on your phone stays."
                                 else ->
                                     "Remove ${item.name} from the grid? The file itself stays on your phone \u2014 it just stops being listed."
                             },
@@ -1022,7 +1022,7 @@ fun DocumentsScreen(
             text = {
                 Text(
                     "Delete ${selected.size} selected document(s)? Accepted documents are removed from the library and the index; " +
-                        "proposals lose only the copy DocsApp made for processing; unprocessed files just stop being listed."
+                        "proposals lose only the copy Docs made for processing; unprocessed files just stop being listed."
                 )
             },
             confirmButton = {
@@ -1097,7 +1097,7 @@ fun UnreadableRow(doc: DocEntity, vm: AppViewModel, onEdit: (DocEntity) -> Unit)
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete document?") },
             text = {
-                Text("Delete ${doc.filename}? The copy DocsApp made for processing is removed; the original file on your phone stays.")
+                Text("Delete ${doc.filename}? The copy Docs made for processing is removed; the original file on your phone stays.")
             },
             confirmButton = {
                 TextButton(onClick = { confirmDelete = false; vm.deletePending(doc) }) { Text("Delete") }
@@ -1272,9 +1272,9 @@ fun SettingsScreen(vm: AppViewModel, onDrawSignature: () -> Unit, signatureVersi
         item {
             val aiServiceEnabled by vm.aiServiceEnabled.collectAsState()
             ListItem(
-                headlineContent = { Text("DocsApp AI service") },
+                headlineContent = { Text("Docs AI service") },
                 supportingContent = {
-                    Text("Refines names via the DocsApp AI service (document text goes to our stateless naming service and Google Gemini). Turn off to name documents only on this phone.")
+                    Text("Refines names via the Docs AI service (document text goes to our stateless naming service and Google Gemini). Turn off to name documents only on this phone.")
                 },
                 trailingContent = {
                     Switch(
@@ -1390,7 +1390,7 @@ fun OnboardingScreen(vm: AppViewModel) {
     }
 
     Scaffold(
-        topBar = { TopAppBar(colors = sketchTopAppBarColors(), title = { Text("DocsApp") }) }
+        topBar = { TopAppBar(colors = sketchTopAppBarColors(), title = { Text("Docs") }) }
     ) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).padding(16.dp)
@@ -1400,7 +1400,7 @@ fun OnboardingScreen(vm: AppViewModel) {
             ListItem(
                 headlineContent = { Text("Your documents, already on this phone") },
                 supportingContent = {
-                    Text("DocsApp lists the document files already on this phone — PDFs and Office documents — automatically, in a grid. Photos, screenshots and plain text files are not documents and are never listed. It needs permission to see your files.")
+                    Text("Docs lists the document files already on this phone — PDFs and Office documents — automatically, in a grid. Photos, screenshots and plain text files are not documents and are never listed. It needs permission to see your files.")
                 }
             )
             when {
