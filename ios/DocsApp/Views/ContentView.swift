@@ -40,7 +40,7 @@ struct ContentView: View {
         .alert("Scanner needs a camera", isPresented: $scannerUnavailable) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Document scanning uses the iPhone camera and is not available in the Simulator. Import a file instead, or run DocsApp on a real iPhone.")
+            Text("Document scanning uses the iPhone camera and is not available in the Simulator. Import a file instead, or run Docs on a real iPhone.")
         }
     }
 
