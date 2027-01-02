@@ -98,7 +98,7 @@ final class LibraryStore: ObservableObject {
     }
 
     var libraryFolderDescription: String {
-        usesICloud ? "iCloud Drive › DocsApp" : "On My iPhone › DocsApp"
+        usesICloud ? "iCloud Drive › Docs" : "On My iPhone › Docs"
     }
 
     init() {
