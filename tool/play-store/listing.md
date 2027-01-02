@@ -1,4 +1,6 @@
-# DocsApp — Google Play listing (source of truth)
+# Docs — Google Play listing (source of truth)
+
+RENAME 2027-01-01 (Den's order): product display name DocsApp → **Docs**. Title and descriptions below updated in this file the same session. The live Play listing changes only when the SA store-presence commit lands (still blocked, see STATUS below — the heartbeat retry commits from this file).
 
 Per app-builder §10: listing text lives here; every change lands in this
 file and is applied to Play the same session via the Publisher API
@@ -27,9 +29,9 @@ images. Retry the restage+commit after the grant propagates; verify
 by fresh-edit readback.
 ## Title (30 chars max)
 
-DocsApp – Document Scanner OCR
+Docs
 
-(30 chars. Brand + primary keyword "Document Scanner" + differentiator "OCR".)
+(4 chars — product name only, per the 2027-01-01 rename order.)
 
 ## Short description (80 chars max)
 
@@ -39,14 +41,14 @@ Scan documents, auto-name & search them — on-device OCR, private and offline.
 
 ## Full description (4000 chars max)
 
-DocsApp is a document scanner that files your paperwork for you. Scan a receipt, contract, fine or certificate and this document scanner reads it on your phone, gives it a name you can actually find later — Receipt_2026-12-03_Costco_124-50 — and indexes the full text so any document is one search away.
+Docs is a document scanner that files your paperwork for you. Scan a receipt, contract, fine or certificate and this document scanner reads it on your phone, gives it a name you can actually find later — Receipt_2026-12-03_Costco_124-50 — and indexes the full text so any document is one search away.
 
 No account, nothing to sign up for. OCR runs on-device and your documents stay on your phone.
 
 WHAT IT DOES
 • Document scanner with auto-crop, grayscale and B&W filters, multi-page PDFs
 • Automatic naming: category, date, issuer and amount extracted from the page — Receipt, Invoice, Contract, Fine, Ticket, Insurance, Tax, Gift Certificate and more
-• Your existing documents, listed automatically: DocsApp shows the document files already on your phone (PDFs, Office files) in one grid, reads them in the background, classifies and indexes them — photos and screenshots are never mixed in
+• Your existing documents, listed automatically: Docs shows the document files already on your phone (PDFs, Office files) in one grid, reads them in the background, classifies and indexes them — photos and screenshots are never mixed in
 • Full-text search across every scanned page, with the matching snippet shown for each result
 • Sign documents: draw your signature or use a photo of it, place it on the page, save a signed copy — the original stays untouched
 • AI naming built in — no key to paste, no setup; or turn AI off and let on-device rules do the naming
@@ -63,7 +65,7 @@ The whole app looks hand-drawn on paper — black ink on white, no ads, no feeds
 PRIVATE BY DESIGN
 Scanning, OCR and the search index never leave your device, and there is nothing to sign up for. AI naming sends a document's text through our stateless naming relay to Google's Gemini API — the relay stores and logs nothing — and you can turn it off in Settings to keep every byte on your phone.
 
-Scan it, name it, find it again. Download DocsApp and clear the paper pile today.
+Scan it, name it, find it again. Download Docs and clear the paper pile today.
 
 ## Keyword set (growth-aso step 4 — scored, re-score monthly)
 
@@ -72,7 +74,7 @@ Secondary, woven into the full description: document scanner app, pdf
 scanner, receipt scanner, ocr scanner, scan to pdf, document search,
 sign documents, document organizer, paper scanner, scan receipts.
 Competition note: the generic scanner space is crowded (Adobe Scan,
-Microsoft Lens, CamScanner); DocsApp's defensible angle is the
+Microsoft Lens, CamScanner); Docs' defensible angle is the
 auto-naming + on-device privacy combination — the differentiators the
 title/short/full all carry.
 
