@@ -20,7 +20,7 @@ struct SettingsView: View {
                     signatureSection
                     aiSection
                     librarySection
-                    Text("DocsApp for iOS · version 0.1.21")
+                    Text("Docs for iOS · version 0.1.21")
                         .font(Hand.font(13))
                         .foregroundStyle(Hand.faint)
                 }
@@ -99,13 +99,13 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("AI service").font(Hand.font(21))
             Toggle(isOn: $aiEnabled) {
-                Text("DocsApp AI service")
+                Text("Docs AI service")
                     .font(Hand.font(16))
             }
             .tint(.black)
             .accessibilityIdentifier("ai-switch")
             .onChange(of: aiEnabled) { AppSettings.aiServiceEnabled = $0 }
-            Text("When on, document text is sent to the DocsApp service to improve names. When off, naming happens on this iPhone only.")
+            Text("When on, document text is sent to the Docs service to improve names. When off, naming happens on this iPhone only.")
                 .font(Hand.font(14)).foregroundStyle(Hand.faint)
         }
     }
@@ -114,7 +114,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Library folder").font(Hand.font(21))
             Text(store.libraryFolderDescription).font(Hand.font(16))
-            Text("Your documents live in the DocsApp folder\(store.usesICloud ? " in iCloud Drive" : " on this iPhone") — open the Files app to see them. Files you drop into that folder are picked up by Rescan.")
+            Text("Your documents live in the Docs folder\(store.usesICloud ? " in iCloud Drive" : " on this iPhone") — open the Files app to see them. Files you drop into that folder are picked up by Rescan.")
                 .font(Hand.font(14)).foregroundStyle(Hand.faint)
         }
     }
